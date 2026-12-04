@@ -4,6 +4,66 @@ import { api, openUpload, downloadUpload, type Page, type Row } from '../lib/api
 import { useMasters, useToast } from '../lib/context';
 import { fmtDate } from '../lib/format';
 import { Button, IconButton, Label, Modal, Select, cx, Badge } from './ui';
+import { RuleChooser, paraRef, type PolicyPara } from './RuleChooser';
+
+/** The authority a decision is made under: the policy and the rules / paras applied. */
+export type PolicyBasis = { policyId: number; policyTitle: string; rules: string[]; short: string };
+
+/** "Rule 8(2) – Period for which allotment subsists …" for each chosen rule. */
+function shortOf(rules: string[], all: string[], paras?: PolicyPara[]) {
+  return rules
+    .map((r) => {
+      const i = all.indexOf(r);
+      const p = paras && i >= 0 ? paras[i] : undefined;
+      return p ? `${paraRef(p)} – ${p.title}` : r.length > 90 ? `${r.slice(0, 90)}…` : r;
+    })
+    .join('; ');
+}
+
+/** Choose a policy (Authority) and tick the rules / paras of it that apply. */
+function PolicyBasisInput({ value, onChange, invalid }: { value: PolicyBasis | null; onChange: (v: PolicyBasis | null, fill?: Values) => void; invalid?: boolean }) {
+  const [policies, setPolicies] = useState<Row[] | null>(null);
+  useEffect(() => {
+    api<Page>('/c/policies', { query: { pageSize: 'all' } })
+      .then((p) => setPolicies(p.rows.filter((x) => x.status === 'Active' || x.id === value?.policyId)))
+      .catch(() => setPolicies([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const policy = policies?.find((p) => p.id === value?.policyId);
+  const rules: string[] = Array.isArray(policy?.rules) ? policy!.rules : [];
+  const paras: PolicyPara[] | undefined = Array.isArray(policy?.paras) && policy!.paras.length === rules.length ? policy!.paras : undefined;
+  const chosen = value?.rules ?? [];
+  const emit = (p: Row | undefined, list: string[]) => {
+    if (!p) return onChange(null, { policyTitle: '', policyRuleShort: '' });
+    const pr: string[] = Array.isArray(p.rules) ? p.rules : [];
+    const pp: PolicyPara[] | undefined = Array.isArray(p.paras) && p.paras.length === pr.length ? p.paras : undefined;
+    const ordered = pr.filter((r) => list.includes(r));
+    const next: PolicyBasis = { policyId: p.id, policyTitle: p.title, rules: ordered, short: shortOf(ordered, pr, pp) };
+    onChange(next, { policyTitle: next.policyTitle, policyRuleShort: next.short });
+  };
+  return (
+    <div className={cx('rounded-lg border p-3', invalid ? 'border-red-400' : 'border-slate-200')}>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <div className="min-w-60 flex-1">
+          <Select
+            id="policy-basis"
+            value={value?.policyId ? String(value.policyId) : ''}
+            onChange={(v) => emit(policies?.find((p) => String(p.id) === v), [])}
+            options={(policies ?? []).map((p) => ({ value: String(p.id), label: p.title }))}
+            placeholder={policies === null ? 'Loading…' : policies.length ? 'Select Authority (Policy / SRO)' : 'No policy uploaded (Application Scrutiny → Authority)'}
+          />
+        </div>
+        {chosen.length > 0 && <span className="rounded-full bg-brand-700 px-2 text-xs font-semibold text-white">{chosen.length} rule(s) selected</span>}
+      </div>
+      {value?.short && <p className="mb-2 text-sm text-slate-700"><b>Under:</b> {value.short}</p>}
+      {policy ? (
+        <RuleChooser rules={rules} paras={paras} chosen={chosen} onToggle={(r) => emit(policy, chosen.includes(r) ? chosen.filter((x) => x !== r) : [...chosen, r])} />
+      ) : (
+        <p className="text-sm text-slate-500">Select the authority to see its rules / paras.</p>
+      )}
+    </div>
+  );
+}
 
 type Opt = string | { value: string; label: string };
 type Values = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -11,7 +71,7 @@ type Values = Record<string, any>; // eslint-disable-line @typescript-eslint/no-
 export type FieldDef = {
   name: string;
   label: string;
-  type?: 'text' | 'number' | 'date' | 'time' | 'select' | 'textarea' | 'lookup' | 'list' | 'picker' | 'file' | 'documents';
+  type?: 'text' | 'number' | 'date' | 'time' | 'select' | 'textarea' | 'lookup' | 'list' | 'picker' | 'file' | 'documents' | 'policyBasis' | 'paraReplies';
   /** Fixed options, or the key of a master list. */
   options?: Opt[] | string;
   required?: boolean;
@@ -32,6 +92,8 @@ export type FieldDef = {
     snapshot?: (r: Row) => Values;
     /** For `picker`: a short note typed against each chosen item (e.g. board remarks). */
     itemNote?: { key: string; placeholder: string };
+    /** Offer a button that adds every listed record (or every search match) at once. */
+    selectAll?: boolean;
   };
   /** For `list`: the label of the add button. */
   addLabel?: string;
@@ -133,10 +195,59 @@ function FileInput({ field, value, onChange, invalid }: { field: FieldDef; value
   );
 }
 
-type DocRow = { description: string; mandatory?: string; fileId?: string; fileName?: string };
+export type DocRow = { description: string; mandatory?: string; fileId?: string; fileName?: string };
+
+/** One para of an audit observation / RTI query / grievance, with its reply. */
+export type ParaReply = { observation: string; reply: string; remarks?: string };
+
+/** Para-wise observations / queries, each with a reply box. `replyOnly` locks the observations (reply window). */
+export function ParaRepliesInput({ value, onChange, replyOnly }: { value: ParaReply[]; onChange: (v: ParaReply[]) => void; replyOnly?: boolean }) {
+  const rows = value.length || replyOnly ? value : [{ observation: '', reply: '' }];
+  const set = (i: number, patch: Partial<ParaReply>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  return (
+    <div className="space-y-2">
+      {!rows.length && <p className="rounded-lg border border-dashed border-slate-300 px-3 py-3 text-sm text-slate-500">No paras / points recorded. Edit the case to add the observations.</p>}
+      {rows.map((r, i) => (
+        <div key={i} className="rounded-lg border border-slate-200 bg-slate-50/60 p-2.5">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="rounded bg-brand-700 px-2 py-0.5 text-xs font-bold text-white">Para {i + 1}</span>
+            {!replyOnly && (
+              <button type="button" aria-label={`Remove para ${i + 1}`} className="rounded p-1 text-red-600 hover:bg-red-50" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+                <X className="size-4" />
+              </button>
+            )}
+          </div>
+          <div className="grid gap-2 md:grid-cols-2">
+            <label className="block">
+              <span className="mb-0.5 block text-xs font-semibold text-slate-600">Observation / Query / Grievance</span>
+              {replyOnly ? (
+                <span className="block min-h-16 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm whitespace-pre-line">{r.observation || '—'}</span>
+              ) : (
+                <textarea className="input text-sm" rows={3} value={r.observation} placeholder="Para / point as received" onChange={(e) => set(i, { observation: e.target.value })} />
+              )}
+            </label>
+            <label className="block">
+              <span className="mb-0.5 block text-xs font-semibold text-slate-600">Reply</span>
+              <textarea className={cx('input text-sm', !r.reply && 'border-amber-300')} rows={3} value={r.reply} placeholder="Reply to this para" onChange={(e) => set(i, { reply: e.target.value })} />
+            </label>
+          </div>
+          <label className="mt-2 block">
+            <span className="mb-0.5 block text-xs font-semibold text-slate-600">Remarks</span>
+            <input className="input h-9 text-sm" value={r.remarks ?? ''} placeholder="e.g. Settled / Under process / Documents enclosed" onChange={(e) => set(i, { remarks: e.target.value })} />
+          </label>
+        </div>
+      ))}
+      {!replyOnly && (
+        <button type="button" className="flex items-center gap-1 text-sm font-semibold text-brand-700 hover:underline" onClick={() => onChange([...rows, { observation: '', reply: '' }])}>
+          <Plus className="size-4" /> Add Para
+        </button>
+      )}
+    </div>
+  );
+}
 
 /** Any number of supporting documents, each a description plus an uploaded PDF / JPG / PNG. */
-function DocumentsInput({ field, value, onChange }: { field: FieldDef; value: DocRow[]; onChange: (v: DocRow[]) => void }) {
+export function DocumentsInput({ field, value, onChange }: { field: FieldDef; value: DocRow[]; onChange: (v: DocRow[]) => void }) {
   const [busy, setBusy] = useState<number | null>(null);
   const toast = useToast();
   const set = (i: number, patch: Partial<DocRow>) => onChange(value.map((d, j) => (j === i ? { ...d, ...patch } : d)));
@@ -242,7 +353,8 @@ function PickerInput({ field, value, onChange, invalid }: { field: FieldDef; val
   }, [lk.collection, JSON.stringify(lk.query)]);
   const chosen = new Set(value.map((v) => String(v[lk.value])));
   const needle = q.trim().toLowerCase();
-  const matches = rows.filter((r) => !chosen.has(String(r[lk.value])) && (!needle || lk.label(r).toLowerCase().includes(needle))).slice(0, 40);
+  const allMatches = rows.filter((r) => !chosen.has(String(r[lk.value])) && (!needle || lk.label(r).toLowerCase().includes(needle)));
+  const matches = allMatches.slice(0, 40);
   const snap = lk.snapshot ?? ((r: Row) => r);
   return (
     <div>
@@ -266,6 +378,20 @@ function PickerInput({ field, value, onChange, invalid }: { field: FieldDef; val
             </li>
           ))}
         </ul>
+      )}
+      {lk.selectAll && (allMatches.length > 0 || value.length > 0) && (
+        <div className="mb-1.5 flex flex-wrap gap-3 text-sm">
+          {allMatches.length > 0 && (
+            <button type="button" className="font-semibold text-brand-700 hover:underline" onClick={() => (onChange([...value, ...allMatches.map(snap)]), setQ(''))}>
+              + Add all{needle ? ' matching' : ''} ({allMatches.length})
+            </button>
+          )}
+          {value.length > 0 && (
+            <button type="button" className="font-semibold text-red-700 hover:underline" onClick={() => onChange([])}>
+              Remove all ({value.length})
+            </button>
+          )}
+        </div>
       )}
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
@@ -322,6 +448,10 @@ export function FieldInput({ field, value, onChange, invalid, disabled }: { fiel
       return <FileInput field={field} value={(value as FileRef) ?? null} invalid={invalid} onChange={onChange} />;
     case 'list':
       return <ListInput field={field} value={Array.isArray(value) ? (value as string[]) : []} invalid={invalid} onChange={onChange} />;
+    case 'paraReplies':
+      return <ParaRepliesInput value={Array.isArray(value) ? (value as ParaReply[]) : []} onChange={(v) => onChange(v)} />;
+    case 'policyBasis':
+      return <PolicyBasisInput value={(value as PolicyBasis) ?? null} invalid={invalid} onChange={(v, fill) => onChange(v, fill)} />;
     case 'picker':
       return <PickerInput field={field} value={Array.isArray(value) ? (value as Values[]) : []} invalid={invalid} onChange={onChange} />;
     case 'lookup':
@@ -467,7 +597,30 @@ export function viewItemsFor(fields: FieldDef[], row: Row): ViewItem[] {
         );
     if (f.type === 'picker')
       value = Array.isArray(raw) && raw.length ? <ul className="list-disc space-y-0.5 pl-5">{raw.map((x: Row, i: number) => <li key={i}>{f.lookup!.label(x)}{f.lookup!.itemNote && x[f.lookup!.itemNote.key] ? <span className="text-slate-600"> — {x[f.lookup!.itemNote.key]}</span> : null}{x.status && x.status !== 'Allotted' ? <span className="ml-1 font-semibold text-red-700">({x.status})</span> : null}</li>)}</ul> : '—';
-    return { label: f.label, value, wide: f.type === 'list' || f.type === 'picker' || f.type === 'documents' || f.span === 2 };
+    if (f.type === 'paraReplies')
+      value =
+        Array.isArray(raw) && raw.length ? (
+          <table className="w-full border-collapse text-sm">
+            <thead><tr className="bg-brand-50 text-left"><th className="w-14 border border-slate-200 px-2 py-1">Para</th><th className="border border-slate-200 px-2 py-1">Observation / Query</th><th className="border border-slate-200 px-2 py-1">Reply</th><th className="border border-slate-200 px-2 py-1">Remarks</th></tr></thead>
+            <tbody>
+              {raw.map((p: ParaReply, i: number) => (
+                <tr key={i} className="align-top">
+                  <td className="border border-slate-200 px-2 py-1 text-center font-semibold">{i + 1}</td>
+                  <td className="border border-slate-200 px-2 py-1 whitespace-pre-line">{p.observation || '—'}</td>
+                  <td className={cx('border border-slate-200 px-2 py-1 whitespace-pre-line', !p.reply && 'text-amber-700')}>{p.reply || 'Reply pending'}</td>
+                  <td className="border border-slate-200 px-2 py-1">{p.remarks || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          '—'
+        );
+    if (f.type === 'policyBasis') {
+      const b = raw as PolicyBasis | null | undefined;
+      value = b?.policyTitle ? <span><b>{b.policyTitle}</b>{b.short ? <> — Under {b.short}</> : ''}</span> : '—';
+    }
+    return { label: f.label, value, wide: f.type === 'list' || f.type === 'picker' || f.type === 'documents' || f.type === 'policyBasis' || f.type === 'paraReplies' || f.span === 2 };
   });
 }
 

@@ -6,11 +6,14 @@ type Appendix = {
   proceeding: Row;
   appendixA: { allotment: Row; quarter: Row | null; application: Row | null; boardRemarks: string }[];
   appendixB: Row[];
+  /** Appendix B lists only the applicants selected for these proceedings (else the whole waiting list). */
+  appendixBSelected?: boolean;
+  appendixC: Row[];
   config: { organisation: string; office: string; address: string; letterheadAlign?: string };
   categories: string[];
 };
 
-export type ProceedingsParts = { proceedings: boolean; appendixA: boolean; appendixB: boolean };
+export type ProceedingsParts = { proceedings: boolean; appendixA: boolean; appendixB: boolean; appendixC: boolean };
 
 /* Appendix pages are A4 landscape (named page), the proceedings themselves portrait. */
 const CSS = `
@@ -39,7 +42,7 @@ const cells = {
   applicant: (a: Row) => `<td><b>${rankName(a)}</b><br>${join(a.serviceNo, a.trade)}${a.mobile ? `<br>${v(a.mobile)}` : ''}${a.email ? `<br>${v(a.email)}` : ''}</td>`,
   office: (a: Row) => `<td><b>${v(a.officeName)}</b><br>${join(a.station, a.subDivision) || '—'}</td>`,
   enrolment: (a: Row) => `<td><b>${d(a.dateOfEnrolment)}</b><br><span class="muted">Stn: ${d(a.dateOfJoiningStation)}${a.dateOfRetirement ? `<br>Retd: ${d(a.dateOfRetirement)}` : ''}</span></td>`,
-  pay: (a: Row) => `<td>${join(a.payLevel, a.payCell && `Cell ${a.payCell}`)}<br>₹${v(a.basicPay)}</td>`,
+  pay: (a: Row) => `<td>${join(a.payLevel, a.payCell && `Cell ${a.payCell}`)}${a.gradePay ? `<br>GP ₹${v(a.gradePay)}` : ''}<br>BP ₹${v(a.basicPay)}</td>`,
   accn: (a: Row) => {
     const change = a.applicationType === 'Change of Accn' ? `Change${a.changeReason ? ` (${esc(a.changeReason)})` : ''}` : 'Fresh';
     const where = join(a.accnPool, a.locationRequested);
@@ -87,15 +90,33 @@ function appendixB(data: Appendix): string {
     .sort(([x], [y]) => pos(x) - pos(y) || x.localeCompare(y))
     .map(
       ([type, list]) => `<h4>${esc(type)} — ${list.length} applicant(s)</h4>
-      <table><thead><tr><th>Sl.</th>${APPLICANT_HEAD}<th>Waiting</th><th>Ex-SM / Previous Accn</th></tr></thead><tbody>${list
-        .map((a, i) => `<tr><td>${i + 1}</td>${applicantCells(a)}<td>${v(a.waitingDays)} days<br>${v(a.status)}</td>${cells.other(a)}</tr>`)
+      <table><thead><tr><th>Sl.</th>${APPLICANT_HEAD}<th>Waiting</th>${data.appendixBSelected ? '<th style="min-width:110px">Remarks by the Board</th>' : ''}<th>Ex-SM / Previous Accn</th></tr></thead><tbody>${list
+        .map((a, i) => `<tr><td>${i + 1}</td>${applicantCells(a)}<td>${a.priorityLabel ? `${v(a.priorityLabel)}<br>` : ''}${v(a.waitingDays)} days<br>${v(a.status)}</td>${data.appendixBSelected ? `<td>${a.boardRemarks ? esc(a.boardRemarks) : '&nbsp;'}</td>` : ''}${cells.other(a)}</tr>`)
         .join('')}</tbody></table>`,
     )
     .join('');
   return `<section class="appendix">
     <h2>APPENDIX 'B' — WAITING LIST</h2>
-    <div class="sub">To proceedings No. ${v(data.proceeding.proceedingsNo)} dated ${d(data.proceeding.proceedingsDate)} · applicants accepted in scrutiny and awaiting allotment, in waiting-list order, as on ${fmtDate(isoDate())}</div>
+    <div class="sub">To proceedings No. ${v(data.proceeding.proceedingsNo)} dated ${d(data.proceeding.proceedingsDate)} · ${data.appendixBSelected ? 'waiting-list applicants considered by the Board' : 'applicants accepted in scrutiny and awaiting allotment, in waiting-list order'}, as on ${fmtDate(isoDate())}</div>
     ${body || '<p style="text-align:center">No applicants on the waiting list.</p>'}
+    ${signatures(data)}
+  </section>`;
+}
+
+function appendixC(data: Appendix): string {
+  const rows = data.appendixC
+    .map((a, i) => {
+      const why = [a.rejectionReason && `<b>${esc(a.rejectionReason)}</b>`, (a.scrutinyRuleShort || a.scrutinyRule) && `Against ${esc(a.scrutinyRuleShort || a.scrutinyRule)}`, a.scrutinyPolicy && `<span class="muted">${esc(a.scrutinyPolicy)}</span>`, a.scrutinyDate && `on ${d(a.scrutinyDate)}`]
+        .filter(Boolean)
+        .join('<br>');
+      return `<tr><td>${i + 1}</td>${applicantCells(a)}<td>${why || (a.status === 'Deleted' ? '<b>Application deleted</b>' : '—')}${a.status && !['Rejected', 'Deleted'].includes(a.status) ? `<br><b>Now: ${esc(a.status)}</b>` : ''}</td><td>${a.boardRemarks ? esc(a.boardRemarks) : '&nbsp;'}</td></tr>`;
+    })
+    .join('');
+  return `<section class="appendix">
+    <h2>APPENDIX 'C' — APPLICATIONS REJECTED</h2>
+    <div class="sub">To proceedings No. ${v(data.proceeding.proceedingsNo)} dated ${d(data.proceeding.proceedingsDate)} · rejected applications considered by the Board, as on ${fmtDate(isoDate())}</div>
+    <table><thead><tr><th>Sl.</th>${APPLICANT_HEAD}<th>Reason for Rejection / Rule</th><th style="min-width:110px">Remarks by the Board</th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="9" style="text-align:center;padding:8px">No rejected applications have been added to these proceedings. Edit the proceedings and select them under “Rejected – Applications Considered”.</td></tr>`}</tbody></table>
     ${signatures(data)}
   </section>`;
 }
@@ -110,7 +131,8 @@ function mainProceedings(data: Appendix, parts: ProceedingsParts): string {
   const c = data.config;
   const members: string[] = Array.isArray(p.members) ? p.members : [];
   const allotments: Row[] = Array.isArray(p.allotments) ? p.allotments : [];
-  const refs = [parts.appendixA && "Appendix 'A' (Quarter Allotment)", parts.appendixB && "Appendix 'B' (Waiting List)"].filter(Boolean).join(' and ');
+  const rejected: Row[] = Array.isArray(p.rejections) ? p.rejections : [];
+  const refs = [parts.appendixA && "Appendix 'A' (Quarter Allotment)", parts.appendixB && "Appendix 'B' (Waiting List)", parts.appendixC && rejected.length > 0 && "Appendix 'C' (Applications Rejected)"].filter(Boolean).join(', ');
   return `<div class="letter">
     <div style="text-align:${c.letterheadAlign === 'centre' ? 'center' : 'left'}"><b style="font-size:16px">${esc(c.organisation)}</b><br>${esc(c.office)}<br>${esc(c.address)}</div><hr>
     <p style="display:flex;justify-content:space-between"><span>No. <b>${v(p.proceedingsNo)}</b></span><span>Dated: <b>${d(p.proceedingsDate)}</b></span></p>
@@ -124,7 +146,11 @@ function mainProceedings(data: Appendix, parts: ProceedingsParts): string {
     ${allotments.length ? `<table><tr><th style="width:36px">Sl.</th><th>Order No.</th><th>Quarter</th><th>Allottee</th><th>Service No.</th><th>Remarks by the Board</th></tr>${allotments
       .map((a, i) => `<tr><td>${i + 1}</td><td>${v(a.orderNo)}</td><td>${v(a.quarterNo)} (${v(a.category)})</td><td>${rankName(a)}</td><td>${v(a.serviceNo)}</td><td>${a.boardRemarks ? esc(a.boardRemarks) : ''}${a.status && a.status !== 'Allotted' ? ` <b>(${esc(a.status)})</b>` : ''}</td></tr>`)
       .join('')}</table>` : '<p>No allotments recorded.</p>'}
-    ${parts.appendixB ? `<p>2. The waiting list of applicants accepted in scrutiny and awaiting allotment is at Appendix 'B'.</p>` : ''}
+    ${parts.appendixB ? `<p>2. ${data.appendixBSelected ? 'The waiting-list applicants considered by the committee are' : 'The waiting list of applicants accepted in scrutiny and awaiting allotment is'} at Appendix 'B'.</p>` : ''}
+    ${rejected.length ? `<p>${parts.appendixB ? 3 : 2}. The committee considered the following application(s), which stand rejected${parts.appendixC ? ", details of which are at Appendix 'C'" : ''}:</p>
+    <table><tr><th style="width:36px">Sl.</th><th>Application No.</th><th>Applicant</th><th>Service No.</th><th>Reason for Rejection</th><th>Remarks by the Board</th></tr>${rejected
+      .map((a, i) => `<tr><td>${i + 1}</td><td>${v(a.applicationNo)}</td><td>${rankName(a)}</td><td>${v(a.serviceNo)}</td><td>${v(a.rejectionReason)}</td><td>${a.boardRemarks ? esc(a.boardRemarks) : ''}</td></tr>`)
+      .join('')}</table>` : ''}
     ${p.remarks ? `<p><b>Remarks by the Board</b></p><p style="white-space:pre-line">${esc(p.remarks)}</p>` : ''}
     ${refs ? `<p class="muted" style="font-size:11px">Enclosures: ${refs}.</p>` : ''}
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:24px;margin-top:56px">
@@ -138,6 +164,6 @@ function mainProceedings(data: Appendix, parts: ProceedingsParts): string {
 export async function printProceedingsDoc(id: number, parts: ProceedingsParts) {
   const data = await api<Appendix>(`/proceedings/${id}/appendix`);
   // Proceedings and each appendix are separate pages (PAGE_BREAK splits them in the preview and in print).
-  const html = [parts.proceedings && mainProceedings(data, parts), parts.appendixA && appendixA(data), parts.appendixB && appendixB(data)].filter(Boolean).join(PAGE_BREAK);
+  const html = [parts.proceedings && mainProceedings(data, parts), parts.appendixA && appendixA(data), parts.appendixB && appendixB(data), parts.appendixC && appendixC(data)].filter(Boolean).join(PAGE_BREAK);
   printHtml(`Proceedings ${data.proceeding.proceedingsNo}`, `<style>${CSS}</style>${html}`);
 }

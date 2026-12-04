@@ -10,15 +10,18 @@ import { seed, MASTERS } from './seed.ts';
 import { hashPassword, verifyPassword, signToken, verifyToken, randomPassword } from './auth.ts';
 import {
   COLLECTIONS, type Collection, prepareCreate, prepareUpdate, afterWrite, beforeDelete, decorate,
-  nextNumber, listQuery, getRecord, getConfig, DEFAULT_CONFIG, PRIORITY_TYPES, occupation, proceedingsByOrder, priorityFor, WAITING_STATUSES,
+  nextNumber, listQuery, getRecord, getConfig, DEFAULT_CONFIG, occupation, proceedingsByOrder, priorityFor, WAITING_STATUSES,
 } from './logic.ts';
 import { quarterStats, waitingStats, dashboardStats, notifications, seniorityList, waitingList, vacancyMatrix, quartersByLocation, applicationsByLocation } from './stats.ts';
 import { buildReport } from './reports.ts';
-import { extractRules, assess } from './scrutiny.ts';
+import { extractPolicy, assess, backfillPolicies, entitlementTable } from './scrutiny.ts';
+import { cleanRule, isCatchAll, ruleKey, ruleLabel, ruleProblem } from '../src/lib/priority.ts';
 import { buildZip, type ZipEntry } from './zip.ts';
-import { BACKUP_DIR, backupPath, createBackup, deleteBackup, isBackupName, listBackups, restoreBackup, startAutomaticBackups } from './backup.ts';
+import { mailStatus, saveMailSecret, sendMails } from './mail.ts';
+import { BACKUP_DIR, backupPath, copyStatus, createBackup, deleteBackup, isBackupName, listBackups, listDrives, restoreBackup, setCopyFolder, startAutomaticBackups } from './backup.ts';
 
-if (seed()) console.log('First run: database seeded with sample data.');
+if (seed()) console.log('First run: open AWAS in the browser to create the Administrator account or restore a backup.');
+backfillPolicies().catch((e) => console.error('Could not re-read policy documents:', e));
 // Add any master lists introduced after the database was created.
 for (const [key, values] of Object.entries(MASTERS))
   if (!findOne('masters', (m) => m.key === key)) insert('masters', { key, values });
@@ -44,7 +47,38 @@ type Env = { Variables: { user: Rec } };
 const app = new Hono<Env>();
 
 const ROLES = ['Administrator', 'Dealing Clerk', 'Committee Member'];
-const publicUser = ({ passwordHash: _p, ...u }: Rec) => u;
+const publicUser = ({ passwordHash: _p, securityAnswerHash: _a, ...u }: Rec) => ({ ...u, hasSecurityQuestion: !!(u.securityQuestion && _a) });
+/** No user yet: a fresh install, waiting for the first Administrator or a backup restore. */
+const setupRequired = () => all('users').length === 0;
+/** Answers are compared case- and space-insensitively ("New  Delhi" = "new delhi"). */
+const normAnswer = (a: unknown) => String(a ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+const USERNAME_RE = /^[a-z0-9_.-]{3,32}$/;
+
+/** Checks the fields every self-created account needs; returns the cleaned values. */
+function accountFields(b: Record<string, unknown>) {
+  const username = String(b.username ?? '').trim().toLowerCase();
+  if (!USERNAME_RE.test(username)) fail(400, 'Username must be 3–32 characters: letters, digits, _ . -');
+  if (findOne('users', (u) => u.username === username)) fail(400, 'That username is already taken.');
+  const fullName = String(b.fullName ?? '').trim();
+  if (!fullName) fail(400, 'Full name is required.');
+  const password = String(b.password ?? '');
+  if (password.length < 8) fail(400, 'Password must be at least 8 characters.');
+  const securityQuestion = String(b.securityQuestion ?? '').trim();
+  if (securityQuestion.length < 5) fail(400, 'Choose or write a security question.');
+  const answer = normAnswer(b.securityAnswer);
+  if (answer.length < 2) fail(400, 'Give an answer to the security question.');
+  return { username, fullName, email: String(b.email ?? '').trim(), passwordHash: hashPassword(password), securityQuestion, securityAnswerHash: hashPassword(answer) };
+}
+
+/** Wrong security answers: at most 5 per user name in 15 minutes. */
+const forgotTries = new Map<string, number[]>();
+function checkTries(username: string) {
+  const now = Date.now();
+  const recent = (forgotTries.get(username) ?? []).filter((t) => now - t < 15 * 60_000);
+  forgotTries.set(username, recent);
+  if (recent.length >= 5) fail(400, 'Too many wrong answers. Try again after 15 minutes, or ask the Administrator to reset your password.');
+  return recent;
+}
 const fail = (status: 400 | 401 | 403 | 404, message: string): never => {
   throw new HTTPException(status, { message });
 };
@@ -68,7 +102,7 @@ app.get('/api/health', (c) => c.json({ ok: true }));
 /** Office name for the login page (shown before sign-in, so it holds nothing sensitive). */
 app.get('/api/public-info', (c) => {
   const cfg = getConfig();
-  return c.json({ organisation: cfg.organisation, office: cfg.office, address: cfg.address });
+  return c.json({ organisation: cfg.organisation, office: cfg.office, address: cfg.address, theme: cfg.theme, themeMotion: cfg.themeMotion, setupRequired: setupRequired() });
 });
 
 /* ---------------------------- Auth ---------------------------- */
@@ -77,13 +111,71 @@ app.post('/api/auth/login', async (c) => {
   const { username, password } = await c.req.json<{ username?: string; password?: string }>();
   const user = findOne('users', (u) => u.username === String(username ?? '').trim().toLowerCase());
   if (!user || !verifyPassword(String(password ?? ''), user.passwordHash)) fail(401, 'Invalid username or password.');
+  if (user!.status === 'Pending') fail(403, 'Your account is waiting for approval by the Administrator.');
   if (user!.status !== 'Active') fail(403, 'This account is inactive. Contact the administrator.');
   const updated = update('users', user!.id, { lastLogin: new Date().toISOString() })!;
   return c.json({ token: await signToken(user!.id), user: publicUser(updated) });
 });
 
+/* ------------- First-run setup (only while there is no user at all) ------------- */
+
+app.post('/api/setup/admin', async (c) => {
+  if (!setupRequired()) fail(403, 'AWAS is already set up. Sign in instead.');
+  const f = accountFields(await c.req.json<Record<string, unknown>>());
+  insert('users', { ...f, role: 'Administrator', status: 'Active', lastLogin: '' });
+  return c.json({ ok: true }, 201);
+});
+
+app.post('/api/setup/restore', async (c) => {
+  if (!setupRequired()) fail(403, 'AWAS is already set up. Restore from Backup & Restore after signing in.');
+  if (Number(c.req.header('content-length') ?? 0) > MAX_RESTORE) fail(400, 'The backup file is larger than 1 GB.');
+  const buf = Buffer.from(await c.req.arrayBuffer());
+  if (!buf.length) fail(400, 'No backup file received.');
+  const res = runRestore(buf);
+  return c.json({ ...res, users: all('users').filter((u) => u.status === 'Active').length });
+});
+
+/* ------------------- Sign up & forgot password (before sign-in) ------------------- */
+
+app.post('/api/auth/signup', async (c) => {
+  if (setupRequired()) fail(400, 'Create the Administrator account first.');
+  const b = await c.req.json<Record<string, unknown>>();
+  const role = String(b.role ?? '');
+  if (!['Dealing Clerk', 'Committee Member'].includes(role)) fail(400, 'Select Dealing Clerk or Committee Member.');
+  const f = accountFields(b);
+  insert('users', { ...f, role, status: 'Pending', lastLogin: '', requestedOn: new Date().toISOString() });
+  return c.json({ ok: true }, 201);
+});
+
+app.post('/api/auth/forgot/question', async (c) => {
+  const { username } = await c.req.json<{ username?: string }>();
+  const name = String(username ?? '').trim().toLowerCase();
+  const u = findOne('users', (x) => x.username === name);
+  if (!u || !u.securityQuestion || !u.securityAnswerHash)
+    fail(400, 'No security question is set for this user. Ask the Administrator to reset your password.');
+  if (u!.status !== 'Active') fail(400, u!.status === 'Pending' ? 'This account is still waiting for approval.' : 'This account is inactive. Contact the administrator.');
+  return c.json({ question: u!.securityQuestion });
+});
+
+app.post('/api/auth/forgot/reset', async (c) => {
+  const b = await c.req.json<{ username?: string; answer?: string; newPassword?: string }>();
+  const name = String(b.username ?? '').trim().toLowerCase();
+  const recent = checkTries(name);
+  const u = findOne('users', (x) => x.username === name);
+  if (!u || !u.securityAnswerHash || u.status !== 'Active') fail(400, 'Password cannot be reset for this user.');
+  if (!verifyPassword(normAnswer(b.answer), u!.securityAnswerHash)) {
+    recent.push(Date.now());
+    fail(400, `The answer is not correct.${recent.length >= 3 ? ` ${5 - recent.length} attempt(s) left.` : ''}`);
+  }
+  if (String(b.newPassword ?? '').length < 8) fail(400, 'New password must be at least 8 characters.');
+  update('users', u!.id, { passwordHash: hashPassword(String(b.newPassword)) });
+  forgotTries.delete(name);
+  return c.json({ ok: true });
+});
+
+const OPEN_PATHS = new Set(['/api/auth/login', '/api/health', '/api/public-info', '/api/setup/admin', '/api/setup/restore', '/api/auth/signup', '/api/auth/forgot/question', '/api/auth/forgot/reset']);
 app.use('/api/*', async (c, next) => {
-  if (c.req.path === '/api/auth/login' || c.req.path === '/api/health' || c.req.path === '/api/public-info') return next();
+  if (OPEN_PATHS.has(c.req.path)) return next();
   const header = c.req.header('authorization') ?? '';
   const id = header.startsWith('Bearer ') ? await verifyToken(header.slice(7)) : null;
   const user = id ? get('users', id) : undefined;
@@ -113,6 +205,18 @@ app.post('/api/auth/change-password', async (c) => {
   return c.json({ ok: true });
 });
 
+/** Set or change one's own security question (used by Forgot Password). */
+app.post('/api/auth/security-question', async (c) => {
+  const b = await c.req.json<{ currentPassword?: string; question?: string; answer?: string }>();
+  const user = c.get('user');
+  if (!verifyPassword(String(b.currentPassword ?? ''), user.passwordHash)) fail(400, 'Current password is incorrect.');
+  const question = String(b.question ?? '').trim();
+  if (question.length < 5) fail(400, 'Choose or write a security question.');
+  const answer = normAnswer(b.answer);
+  if (answer.length < 2) fail(400, 'Give an answer to the security question.');
+  return c.json(publicUser(update('users', user.id, { securityQuestion: question, securityAnswerHash: hashPassword(answer) })!));
+});
+
 /* ---------------------------- Users ---------------------------- */
 
 app.use('/api/users/*', adminOnly);
@@ -126,7 +230,7 @@ const activeAdmins = () => all('users').filter((u) => u.role === 'Administrator'
 app.post('/api/users', async (c) => {
   const b = await c.req.json<Record<string, string>>();
   const username = String(b.username ?? '').trim().toLowerCase();
-  if (!/^[a-z0-9_.-]{3,32}$/.test(username)) fail(400, 'Username must be 3–32 characters: letters, digits, _ . -');
+  if (!USERNAME_RE.test(username)) fail(400, 'Username must be 3–32 characters: letters, digits, _ . -');
   if (findOne('users', (u) => u.username === username)) fail(400, 'That username is already taken.');
   if (!ROLES.includes(b.role)) fail(400, 'Select a valid role.');
   if (!b.fullName?.trim()) fail(400, 'Full name is required.');
@@ -141,8 +245,9 @@ app.put('/api/users/:id', async (c) => {
   const cur = get('users', id) ?? fail(404, 'User not found.');
   const b = await c.req.json<Record<string, string>>();
   if (b.role && !ROLES.includes(b.role)) fail(400, 'Select a valid role.');
-  if (id === c.get('user').id && (b.status === 'Inactive' || (b.role && b.role !== 'Administrator'))) fail(400, 'You cannot demote or deactivate your own account.');
-  const losesAdmin = cur.role === 'Administrator' && cur.status === 'Active' && ((b.role && b.role !== 'Administrator') || b.status === 'Inactive');
+  if (id === c.get('user').id && ((b.status && b.status !== 'Active') || (b.role && b.role !== 'Administrator'))) fail(400, 'You cannot demote or deactivate your own account.');
+  if (b.status && !['Active', 'Inactive', 'Pending'].includes(b.status)) fail(400, 'Select a valid status.');
+  const losesAdmin = cur.role === 'Administrator' && cur.status === 'Active' && ((b.role && b.role !== 'Administrator') || (b.status && b.status !== 'Active'));
   if (losesAdmin && activeAdmins() <= 1) fail(400, 'This is the only active Administrator. Make another user Administrator first.');
   const u = update('users', id, { fullName: b.fullName ?? cur.fullName, email: b.email ?? cur.email, role: b.role ?? cur.role, status: b.status ?? cur.status });
   return c.json(publicUser(u!));
@@ -172,7 +277,18 @@ app.use('/api/backups/*', adminOnly);
 const backupName = (n: string) => (isBackupName(n) && existsSync(backupPath(n)) ? n : fail(404, 'Backup not found.'));
 const MAX_RESTORE = 1024 * 1024 * 1024; // 1 GB
 
-app.get('/api/backups', (c) => c.json({ folder: BACKUP_DIR, backups: listBackups() }));
+app.get('/api/backups', (c) => c.json({ folder: BACKUP_DIR, copy: copyStatus(), backups: listBackups() }));
+/** Drives and folders on this computer that a second copy can go to. */
+app.get('/api/backups/drives', (c) => c.json(listDrives()));
+/** Second-copy folder (pen drive / other disk / OneDrive): every backup is also saved there. '' turns it off. */
+app.put('/api/backups/copy-folder', async (c) => {
+  const b = await c.req.json<{ folder?: string }>().catch(() => ({ folder: undefined }));
+  try {
+    return c.json(setCopyFolder(String(b.folder ?? '')));
+  } catch (e) {
+    return fail(400, e instanceof Error ? e.message : 'The folder could not be used.');
+  }
+});
 app.post('/api/backups', (c) => c.json(createBackup('Manual'), 201));
 app.get('/api/backups/:name/download', (c) => {
   const name = backupName(c.req.param('name'));
@@ -196,6 +312,71 @@ app.post('/api/backups/restore-file', async (c) => {
   const buf = Buffer.from(await c.req.arrayBuffer());
   if (!buf.length) fail(400, 'No backup file received.');
   return c.json(runRestore(buf));
+});
+
+/* ------------------- Office email (Gmail) & informing applicants ------------------- */
+
+/** Whether emails can be sent directly (any signed-in user may ask; no secrets returned). */
+app.get('/api/mail-ready', (c) => c.json({ ready: mailStatus().passwordSet && !!getConfig().officeEmail, email: String(getConfig().officeEmail ?? '') }));
+app.get('/api/mail-settings', adminOnly, (c) => c.json({ ...mailStatus(), email: String(getConfig().officeEmail ?? '') }));
+app.put('/api/mail-settings', adminOnly, async (c) => {
+  const b = await c.req.json<{ email?: string; senderName?: string; appPassword?: string; clear?: boolean }>().catch(() => ({}) as Record<string, never>);
+  const email = String(b.email ?? '').trim();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid office email address.');
+  try {
+    const status = b.clear ? saveMailSecret({ clear: true }) : saveMailSecret({ appPassword: b.appPassword, senderName: b.senderName });
+    const cur = all('config')[0];
+    if (cur) update('config', cur.id, { officeEmail: email });
+    else insert('config', { ...DEFAULT_CONFIG, officeEmail: email });
+    return c.json({ ...status, email });
+  } catch (e) {
+    return fail(400, e instanceof Error ? e.message : 'Could not save.');
+  }
+});
+app.post('/api/mail-test', adminOnly, async (c) => {
+  const from = String(getConfig().officeEmail ?? '');
+  try {
+    const [r] = await sendMails(from, [{ to: from, subject: 'AWAS – test email', body: `This is a test email from AWAS.
+
+If you can read this, emails to applicants will be sent from ${from}.` }]);
+    if (!r.ok) fail(400, r.error ?? 'The test email could not be sent.');
+    return c.json({ ok: true, to: from });
+  } catch (e) {
+    if (e instanceof HTTPException) throw e;
+    return fail(400, e instanceof Error ? e.message : 'The test email could not be sent.');
+  }
+});
+
+/**
+ * Emails applicants (allotted / rejected) from the office Gmail. The recipient is always the email on the
+ * application; the subject and message come from the window. Each sent message is noted on the application.
+ */
+app.post('/api/notify/email', async (c) => {
+  const b = await c.req.json<{ items?: { applicationId: number; subject: string; body: string }[] }>().catch(() => ({ items: undefined }));
+  const items = Array.isArray(b.items) ? b.items : [];
+  if (!items.length) fail(400, 'Select at least one applicant.');
+  if (items.length > 200) fail(400, 'At most 200 emails at a time.');
+  const user = c.get('user') as Rec;
+  const apps = items.map((i) => ({ i, a: get('applications', Number(i.applicationId)) }));
+  const sendable = apps.filter(({ a }) => a && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(a.email ?? '')));
+  let results: { to: string; ok: boolean; error?: string }[] = [];
+  try {
+    results = sendable.length
+      ? await sendMails(String(getConfig().officeEmail ?? ''), sendable.map(({ i, a }) => ({ to: String(a!.email), subject: String(i.subject ?? '').slice(0, 300), body: String(i.body ?? '').slice(0, 20000) })))
+      : [];
+  } catch (e) {
+    return fail(400, e instanceof Error ? e.message : 'Emails could not be sent.');
+  }
+  const now = new Date().toISOString();
+  const out = apps.map(({ i, a }) => {
+    if (!a) return { applicationId: i.applicationId, applicationNo: '', ok: false, error: 'Application not found.' };
+    const k = sendable.findIndex((x) => x.a === a);
+    if (k < 0) return { applicationId: a.id, applicationNo: a.applicationNo, ok: false, error: 'No email address on the application.' };
+    const r = results[k];
+    if (r?.ok) update('applications', a.id, { informed: [...(Array.isArray(a.informed) ? a.informed : []), { on: now, via: 'Email (sent from office Gmail)', by: user?.fullName ?? '' }] });
+    return { applicationId: a.id, applicationNo: a.applicationNo, to: r?.to ?? a.email, ok: !!r?.ok, error: r?.error };
+  });
+  return c.json({ sent: out.filter((x) => x.ok).length, results: out });
 });
 
 /* ---------------------- Masters & configuration ---------------------- */
@@ -233,6 +414,13 @@ app.put('/api/config', adminOnly, async (c) => {
     if (!Number.isFinite(m) || m < 0 || m > 40) fail(400, 'Print margins must be between 0 and 40 mm.');
     next[k] = m;
   }
+  if ('theme' in next && !['classic', 'aurora', 'tiranga', 'bento', 'midnight'].includes(String(next.theme))) fail(400, 'Unknown theme.');
+  if ('themeMotion' in next) next.themeMotion = next.themeMotion !== false;
+  if ('applicationNoPrefix' in next) {
+    const p = String(next.applicationNoPrefix ?? '').trim().toUpperCase().replace(/\/+$/, '');
+    if (!/^[A-Z0-9][A-Z0-9/-]{0,29}$/.test(p)) fail(400, 'Application No. prefix: use letters, numbers, / or - only (e.g. CWE/SHG).');
+    next.applicationNoPrefix = p;
+  }
   const cur = all('config')[0];
   const saved = cur ? update('config', cur.id, next) : insert('config', { ...DEFAULT_CONFIG, ...next });
   return c.json(saved);
@@ -244,12 +432,13 @@ app.put('/api/priority-rules', adminOnly, async (c) => {
   if (!Array.isArray(b.rules)) fail(400, 'Send the list of priority rules.');
   const list = b.rules as Record<string, unknown>[];
   if (list.length > 20) fail(400, 'At most 20 priority rules.');
-  const rules = list.map((r) => ({ office: String(r?.office ?? '').trim(), type: String(r?.type ?? '') }));
-  if (rules.some((r) => !PRIORITY_TYPES.includes(r.type))) fail(400, 'Type of priority must be Change of Accn, Fresh or Any.');
+  const rules = list.map(cleanRule);
   const seen = new Set<string>();
   for (const [i, r] of rules.entries()) {
-    const k = `${r.office.toLowerCase()}|${r.type}`;
-    if (seen.has(k)) fail(400, `Priority ${i + 1} repeats an earlier priority (${r.office || 'Any office'} · ${r.type || 'Any type'}).`);
+    const problem = ruleProblem(r);
+    if (problem) fail(400, `Priority ${i + 1}: ${problem}`);
+    const k = ruleKey(r);
+    if (seen.has(k)) fail(400, `Priority ${i + 1} repeats an earlier priority (${ruleLabel(r)}).`);
     seen.add(k);
   }
   const cur = all('config')[0];
@@ -346,9 +535,9 @@ app.get('/api/priority-options', (c) => {
   const rules = getConfig().priorityRules ?? [];
   if (!rules.length) return c.json([]);
   return c.json([
-    ...rules.map((r, i) => ({ value: String(i + 1), label: `P${i + 1} · ${r.office || 'Any office'} · ${r.type || 'Any type'}` })),
-    // "Others" only when no priority already catches everyone (Any office · Any type).
-    ...(rules.some((r) => !r.office && !r.type) ? [] : [{ value: String(rules.length + 1), label: `P${rules.length + 1} · Others` }]),
+    ...rules.map((r, i) => ({ value: String(i + 1), label: `P${i + 1} · ${ruleLabel(cleanRule(r))}` })),
+    // "Others" only when no priority already catches everyone (every field "Any").
+    ...(rules.some((r) => isCatchAll(cleanRule(r))) ? [] : [{ value: String(rules.length + 1), label: `P${rules.length + 1} · Others` }]),
   ]);
 });
 
@@ -562,6 +751,9 @@ app.get('/api/offices', (c) => {
   return c.json([...new Set([...master, ...used].filter(Boolean))].sort((x, y) => x.localeCompare(y, 'en-GB')));
 });
 
+/** Rule 4 entitlement table in force (used by New Application to fill in the entitlement). */
+app.get('/api/entitlement-table', (c) => c.json(entitlementTable()));
+
 /** Automatic scrutiny of one application against the active policy. */
 app.get('/api/scrutiny/:id', (c) => c.json(assess(getRecord('applications', Number(c.req.param('id'))))));
 
@@ -585,7 +777,17 @@ app.get('/api/proceedings/:id/appendix', (c) => {
     };
   });
   const categories = (all('masters').find((m) => m.key === 'categories')?.values as string[]) ?? [];
-  return c.json({ proceeding: p, appendixA, appendixB: waitingList(), config: getConfig(), categories });
+  // Appendix B: the waiting-list applicants selected for these proceedings, else the whole current waiting list.
+  const live = (s: Rec) => {
+    const a = apps.get(s.applicationNo);
+    return { ...s, ...(a ?? { status: 'Deleted' }), rejectionReason: a?.rejectionReason || s.rejectionReason || '', boardRemarks: s.boardRemarks ?? '' };
+  };
+  const picked: Rec[] = Array.isArray(p.waitingList) ? p.waitingList : [];
+  const waiting = new Map(waitingList().map((a) => [a.applicationNo, a]));
+  const appendixB = picked.length ? picked.map((s) => ({ ...(waiting.get(s.applicationNo) ?? live(s)), boardRemarks: s.boardRemarks ?? '' })) : waitingList();
+  // Appendix C: rejected applications selected for these proceedings.
+  const appendixC = (Array.isArray(p.rejections) ? p.rejections : []).map(live);
+  return c.json({ proceeding: p, appendixA, appendixB, appendixBSelected: picked.length > 0, appendixC, config: getConfig(), categories });
 });
 app.get('/api/stats/dashboard', (c) => c.json(dashboardStats(c.req.query('month') || isoDate().slice(0, 7))));
 app.get('/api/notifications', (c) => c.json(notifications()));
@@ -594,6 +796,14 @@ app.get('/api/reports/:key', (c) => c.json(buildReport(c.req.param('key'), c.req
 /* ----------------------------- Uploads ----------------------------- */
 
 const ALLOWED_MIME = ['application/pdf', 'image/jpeg', 'image/png'];
+/** Saved print formats (Reports → Blank Forms) may also be Word, Excel, OpenDocument or plain text. */
+const FORM_TYPES: Record<string, string> = {
+  pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', txt: 'text/plain',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
 const MAX_UPLOAD = 20 * 1024 * 1024; // scanned board proceedings can be large
 
 app.post('/api/uploads', async (c) => {
@@ -601,12 +811,18 @@ app.post('/api/uploads', async (c) => {
   const file = body.file;
   if (!(file instanceof File)) fail(400, 'No file received.');
   const f = file as File;
-  if (!ALLOWED_MIME.includes(f.type)) fail(400, 'Only PDF, JPG or PNG files are accepted.');
+  let mime = f.type;
+  if (body.purpose === 'form') {
+    // Decide the type from the extension: browsers often send Office files with a blank or generic type.
+    const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(f.name)?.[1] ?? '').toLowerCase();
+    mime = FORM_TYPES[ext] ?? '';
+    if (!mime) fail(400, 'Use a PDF, image (JPG / PNG), Word, Excel, PowerPoint, OpenDocument or text file.');
+  } else if (!ALLOWED_MIME.includes(mime)) fail(400, 'Only PDF, JPG or PNG files are accepted.');
   if (f.size > MAX_UPLOAD) fail(400, 'File exceeds the 20 MB limit.');
   const id = randomUUID();
   writeFileSync(join(UPLOAD_DIR, id), Buffer.from(await f.arrayBuffer()));
-  db.prepare('INSERT INTO uploads (id, name, mime, size) VALUES (?, ?, ?, ?)').run(id, f.name.slice(0, 200), f.type, f.size);
-  return c.json({ id, name: f.name, size: f.size, mime: f.type }, 201);
+  db.prepare('INSERT INTO uploads (id, name, mime, size) VALUES (?, ?, ?, ?)').run(id, f.name.slice(0, 200), mime, f.size);
+  return c.json({ id, name: f.name, size: f.size, mime }, 201);
 });
 
 app.get('/api/uploads/:id', (c) => {
@@ -641,9 +857,10 @@ app.get('/api/c/:col/:id', (c) => {
 async function withPolicyRules(body: Record<string, unknown>, prev?: Rec) {
   const doc = body.document as { fileId?: string } | null | undefined;
   if (!doc?.fileId) fail(400, 'Upload the policy document (PDF).');
-  if (prev && prev.document?.fileId === doc!.fileId && Array.isArray(prev.rules) && prev.rules.length) return { ...body, rules: prev.rules };
+  if (prev && prev.document?.fileId === doc!.fileId && Array.isArray(prev.rules) && prev.rules.length && Array.isArray(prev.paras) && Array.isArray(prev.entitlementTable))
+    return { ...body, rules: prev.rules, paras: prev.paras, entitlementTable: prev.entitlementTable };
   try {
-    return { ...body, rules: await extractRules(doc!.fileId!) };
+    return { ...body, ...(await extractPolicy(doc!.fileId!)) };
   } catch (e) {
     return fail(400, e instanceof Error ? e.message : 'Could not read the policy document.');
   }

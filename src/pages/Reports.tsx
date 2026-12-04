@@ -14,12 +14,12 @@ type ReportData = { title: string; subtitle: string; columns: { key: string; lab
 const REPORTS: { key: string; label: string; icon: LucideIcon; period: 'month' | 'year' | 'none' }[] = [
   { key: 'monthly-vacation', label: 'Monthly Vacation Report', icon: CalendarDays, period: 'month' },
   { key: 'occupancy', label: 'Quarter Occupancy Report', icon: Building2, period: 'none' },
-  { key: 'occupation', label: 'Quarter Occupation (Take-over) Report', icon: DoorOpen, period: 'year' },
   { key: 'applicant-summary', label: 'Applicant Summary', icon: UserRoundSearch, period: 'year' },
   { key: 'waiting-list', label: 'Waiting List Report', icon: ListOrdered, period: 'none' },
-  { key: 'allotment-statement', label: 'Allotment Statement', icon: FileSpreadsheet, period: 'year' },
-  { key: 'retention-extension', label: 'Retention / Extension Report', icon: RefreshCcw, period: 'year' },
   { key: 'proceedings-register', label: 'Proceedings Register', icon: ScrollText, period: 'year' },
+  { key: 'allotment-statement', label: 'Allotment Statement', icon: FileSpreadsheet, period: 'year' },
+  { key: 'occupation', label: 'Quarter Occupation (Take-over) Report', icon: DoorOpen, period: 'year' },
+  { key: 'retention-extension', label: 'Retention / Extension Report', icon: RefreshCcw, period: 'year' },
   { key: 'annual-return', label: 'Annual Return', icon: FileBarChart2, period: 'year' },
 ];
 

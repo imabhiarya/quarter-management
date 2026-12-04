@@ -1,6 +1,9 @@
 import { HTTPException } from 'hono/http-exception';
-import { db, all, get, update, findOne, isoDate, addDays, addYears, daysBetween, type Rec } from './db.ts';
+import { cleanRule, matchesRule, ruleLabel, type PriorityRule } from '../src/lib/priority.ts';
+import { db, all, get, update, remove, findOne, isoDate, addDays, addYears, daysBetween, type Rec } from './db.ts';
 import { assess } from './scrutiny.ts';
+import { paraRef, type Para } from './paras.ts';
+import { DEFAULT_ACCEPTED_TEMPLATE, DEFAULT_ALLOTTED_TEMPLATE, DEFAULT_CANCELLED_TEMPLATE, DEFAULT_RECEIVED_TEMPLATE, DEFAULT_REJECTED_TEMPLATE, DEFAULT_TAKEOVER_TEMPLATE, DEFAULT_WAITING_TEMPLATE } from '../src/lib/notifyTemplates.ts';
 
 export const COLLECTIONS = [
   'quarters',
@@ -14,6 +17,8 @@ export const COLLECTIONS = [
   'retentions',
   'policies',
   'signatories',
+  'audits',
+  'forms',
 ] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 
@@ -29,17 +34,14 @@ const bad = (message: string): never => {
 /* Config                                                             */
 /* ------------------------------------------------------------------ */
 
-export type PriorityRule = { office: string; type: string };
-export const PRIORITY_TYPES = ['', 'Change of Accn', 'Fresh'];
+export type { PriorityRule } from '../src/lib/priority.ts';
 
 /** Which priority rule (1-based) an applicant falls under; applicants matching no rule come after all rules. */
 export function priorityOf(a: Rec, rules: PriorityRule[]): { group: number; label: string } {
   if (!rules.length) return { group: 1, label: '' };
-  const norm = (v: unknown) => String(v ?? '').trim().toLowerCase();
-  const i = rules.findIndex((r) => (!r.office || norm(r.office) === norm(a.officeName)) && (!r.type || r.type === a.applicationType));
+  const i = rules.findIndex((r) => matchesRule(cleanRule(r), a));
   if (i < 0) return { group: rules.length + 1, label: `P${rules.length + 1} · Others` };
-  const r = rules[i];
-  return { group: i + 1, label: `P${i + 1} · ${r.office || 'Any office'} · ${r.type || 'Any type'}` };
+  return { group: i + 1, label: `P${i + 1} · ${ruleLabel(cleanRule(rules[i]))}` };
 }
 
 export const DEFAULT_CONFIG = {
@@ -65,6 +67,23 @@ export const DEFAULT_CONFIG = {
   printMarginLeft: 20,
   takeoverDays: 8,
   letterheadAlign: 'left',
+  /** Application numbers are <prefix>/<year>/<0001>; the serial restarts each year. */
+  applicationNoPrefix: 'CWE/SHG',
+  /** Look of the app for everyone (Settings → Appearance) and whether its gentle animations run. */
+  theme: 'classic',
+  themeMotion: true,
+  /** Office Gmail used to inform applicants (opens that account's compose window). */
+  officeEmail: '',
+  notifyAllottedTemplate: DEFAULT_ALLOTTED_TEMPLATE,
+  notifyRejectedTemplate: DEFAULT_REJECTED_TEMPLATE,
+  notifyReceivedTemplate: DEFAULT_RECEIVED_TEMPLATE,
+  notifyAcceptedTemplate: DEFAULT_ACCEPTED_TEMPLATE,
+  notifyWaitingTemplate: DEFAULT_WAITING_TEMPLATE,
+  notifyTakeoverTemplate: DEFAULT_TAKEOVER_TEMPLATE,
+  notifyCancelledTemplate: DEFAULT_CANCELLED_TEMPLATE,
+  /** Printed at the top of every application: the annexure label (right) and the authority / rules it is made under (centre). */
+  applicationAnnexure: "Annexure 'A'",
+  applicationAuthority: 'Allotment of Residences (Defence Pool Accommodation for Civilians in Defence Services) Rules 1978\n(incl Important Govt Decisions)',
   signatureAlign: 'left',
   takeoverAction:
     'Accommodation not taken over within the stipulated period. Action to be taken as per Rule 7 (1) of SRO 308 (allotment liable to be cancelled).',
@@ -88,6 +107,7 @@ export function getConfig(): Config & { id?: number } {
 /* ------------------------------------------------------------------ */
 
 const pad = (n: number, w: number) => String(n).padStart(w, '0');
+const appPrefix = () => String(getConfig().applicationNoPrefix || DEFAULT_CONFIG.applicationNoPrefix).trim().replace(/\/+$/, '');
 
 const NUMBERING: Partial<
   Record<Collection, { field: string; dateField: string; fmt: (y: number, n: number) => string; re: (y: number) => RegExp }>
@@ -95,8 +115,9 @@ const NUMBERING: Partial<
   applications: {
     field: 'applicationNo',
     dateField: 'applicationDate',
-    fmt: (y, n) => `GMAA/APP/${y}/${pad(n, 4)}`,
-    re: (y) => new RegExp(`^GMAA/APP/${y}/(\\d+)$`),
+    // One series for all applications: <prefix>/<year>/<0001>, e.g. CWE/SHG/2026/0001. Prefix from Settings.
+    fmt: (y, n) => `${appPrefix()}/${y}/${pad(n, 4)}`,
+    re: (y) => new RegExp(`^${appPrefix().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/${y}/(\\d+)$`),
   },
   allotments: {
     field: 'orderNo',
@@ -115,6 +136,12 @@ const NUMBERING: Partial<
     dateField: 'meetingDate',
     fmt: (y, n) => `ACM/${pad(n, 2)}/${y}`,
     re: (y) => new RegExp(`^ACM/(\\d+)/${y}$`),
+  },
+  audits: {
+    field: 'auditNo',
+    dateField: 'receivedDate',
+    fmt: (y, n) => `AUD/${y}/${pad(n, 3)}`,
+    re: (y) => new RegExp(`^AUD/${y}/(\\d+)$`),
   },
   proceedings: {
     field: 'proceedingsNo',
@@ -148,7 +175,7 @@ const REQUIRED: Record<Collection, [string, string][]> = {
     ['officeName', 'Office Name'], ['subDivision', 'Sub Division'], ['dateOfJoiningStation', 'Date of Joining in Station'],
     ['dateOfEnrolment', 'Date of Enrolment'], ['payLevel', 'Pay Level'], ['payCell', 'Pay Cell'], ['basicPay', 'Basic Pay'],
     ['entitlement', 'Type of Accn Entitlement'], ['categoryRequested', 'Type of Accn Requested'], ['applicationType', 'Application Type'],
-    ['mobile', 'Mobile Number'], ['email', 'Email ID'],
+    ['mobile', 'Mobile Number'],
   ],
   allotments: [['quarterNo', 'Quarter No.'], ['allotteeName', 'Allottee name'], ['serviceNo', 'Service No.'], ['allotmentDate', 'Allotment Date'], ['fromDate', 'From Date']],
   vacations: [['quarterNo', 'Quarter No.'], ['vacationDate', 'Vacation Date'], ['reason', 'Reason']],
@@ -159,12 +186,14 @@ const REQUIRED: Record<Collection, [string, string][]> = {
   policies: [['title', 'Policy Name']],
   signatories: [['name', 'Name'], ['designation', 'Designation']],
   retentions: [['quarterNo', 'Quarter No.'], ['name', 'Name'], ['serviceNo', 'Service No.'], ['caseType', 'Case Type'], ['fromDate', 'From Date'], ['toDate', 'To Date'], ['reason', 'Grounds']],
+  forms: [['title', 'Format Name'], ['document', 'File']],
+  audits: [['refType', 'Type'], ['source', 'Internal / External'], ['receivedFrom', 'Received From'], ['receivedDate', 'Date of Receipt'], ['subject', 'Subject']],
 };
 
 function clean(body: Record<string, unknown>, col: string): Rec {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(body ?? {})) {
-    if (['id', 'createdAt', 'updatedAt', 'waitingDays', 'passwordHash', 'autoCheck'].includes(k)) continue;
+    if (['id', 'createdAt', 'updatedAt', 'waitingDays', 'passwordHash', 'autoCheck', 'scrutinyRuleShort'].includes(k)) continue;
     if (col === 'quarters' && k === 'takeover') continue;
     // Shown on allotments for convenience, but it belongs to the application.
     if (col === 'allotments' && ['officeName', 'proceedingsNo', 'occState', 'occDeadline', 'occDays', 'occAction', 'location', 'appliedLocation'].includes(k)) continue;
@@ -179,13 +208,29 @@ function validate(col: Collection, r: Rec) {
 
   if (col === 'applications') {
     if (!/^\d{10}$/.test(String(r.mobile))) bad('Mobile number must be 10 digits.');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(r.email))) bad('Enter a valid email address.');
+    if (r.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(r.email))) bad('Enter a valid email address.');
     if (Number.isNaN(Number(r.basicPay)) || Number(r.basicPay) <= 0) bad('Basic pay must be a positive number.');
     // Seniority is by date of enrolment in service, so it must be a real past date.
     if (r.dateOfEnrolment && String(r.dateOfEnrolment) > isoDate()) bad('Date of Enrolment in Service cannot be in the future.');
     if (r.dateOfEnrolment && r.applicationDate && String(r.dateOfEnrolment) > String(r.applicationDate)) bad('Date of Enrolment in Service cannot be after the application date.');
+    if (r.dateOfBirth && String(r.dateOfBirth) > isoDate()) bad('Date of Birth cannot be in the future.');
+    if (r.dateOfBirth && r.dateOfEnrolment && String(r.dateOfBirth) >= String(r.dateOfEnrolment)) bad('Date of Birth must be before the Date of Enrolment.');
+    if (r.gradePay !== undefined && r.gradePay !== '' && (Number.isNaN(Number(r.gradePay)) || Number(r.gradePay) <= 0)) bad('Grade pay must be a positive number.');
   }
   if (col === 'proceedings' && !(Array.isArray(r.members) && r.members.length)) bad('Add at least one member.');
+  if (col === 'audits') {
+    if (!['Internal', 'External'].includes(String(r.source))) bad('Choose whether it is Internal or External.');
+    if (['Replied', 'Closed'].includes(String(r.status)) && !r.replyDate) bad('Enter the date of the reply before marking it Replied / Closed.');
+    if (r.dueDate && r.receivedDate && String(r.dueDate) < String(r.receivedDate)) bad('The reply due date cannot be before the date of receipt.');
+    if (r.replyDate && r.receivedDate && String(r.replyDate) < String(r.receivedDate)) bad('The reply date cannot be before the date of receipt.');
+  }
+  // Retention / extension: the authority and rules cited must exist in that policy.
+  if (col === 'retentions' && r.policyBasis && typeof r.policyBasis === 'object' && r.policyBasis.policyId) {
+    const policy = get('policies', Number(r.policyBasis.policyId));
+    if (!policy) bad('The authority (policy) selected no longer exists. Select it again.');
+    const known = new Set<string>(Array.isArray(policy!.rules) ? policy!.rules : []);
+    if ((Array.isArray(r.policyBasis.rules) ? r.policyBasis.rules : []).some((x: unknown) => !known.has(String(x)))) bad('One of the selected rules is not in the chosen policy. Select the rules again.');
+  }
   if (col === 'signatories' && r.signature?.fileId) {
     const m = db.prepare('SELECT mime FROM uploads WHERE id = ?').get(r.signature.fileId) as { mime: string } | undefined;
     if (!m || !m.mime.startsWith('image/')) bad('The signature must be a JPG or PNG image.');
@@ -290,9 +335,20 @@ export function prepareCreate(col: Collection, body: Record<string, unknown>): R
     case 'proceedings':
       r.members = Array.isArray(r.members) ? r.members.map((m: unknown) => String(m).trim()).filter(Boolean) : [];
       r.allotments = Array.isArray(r.allotments) ? r.allotments : [];
+      r.waitingList = Array.isArray(r.waitingList) ? r.waitingList : [];
+      r.rejections = Array.isArray(r.rejections) ? r.rejections : [];
       break;
     case 'signatories':
       r.status ||= 'Active';
+      break;
+    case 'audits':
+      r.status ||= 'Pending';
+      // Para-wise observations / queries, each with its reply.
+      r.points = Array.isArray(r.points)
+        ? r.points
+            .map((p: Record<string, unknown>) => ({ observation: String(p?.observation ?? '').trim(), reply: String(p?.reply ?? '').trim(), remarks: String(p?.remarks ?? '').trim() }))
+            .filter((p: { observation: string; reply: string }) => p.observation || p.reply)
+        : [];
       break;
     case 'policies':
       r.status ||= 'Active';
@@ -446,7 +502,12 @@ export function afterWrite(col: Collection, rec: Rec, prev: Rec | null) {
 
 export function beforeDelete(col: Collection, rec: Rec) {
   if (col === 'quarters' && rec.status === 'Occupied') bad('An occupied quarter cannot be deleted. Record its vacation first.');
-  if (col === 'applications' && rec.status === 'Allotted') bad('An application that has been allotted a quarter cannot be deleted.');
+  // Deleting an allotted application also deletes its allotment order(s); a quarter still held under one becomes vacant.
+  if (col === 'applications' && rec.applicationNo)
+    for (const a of all('allotments').filter((x) => x.applicationNo === rec.applicationNo)) {
+      if (a.status === 'Allotted') vacateQuarter(a.quarterNo, a.serviceNo);
+      remove('allotments', a.id);
+    }
   if (col === 'allotments' && rec.status === 'Allotted') {
     vacateQuarter(rec.quarterNo, rec.serviceNo);
     const app = appByNo(rec.applicationNo);
@@ -513,6 +574,38 @@ export function vacationStatuses(): Map<number, string> {
   return out;
 }
 
+/* Short citation of a rule / para for lists and prints: "Rule 4(1) – Classification of residences". */
+
+let shortCache: { key: string; map: Map<string, string> } | null = null;
+const briefText = (t: string, n = 90) => {
+  const s = t.replace(/\s+/g, ' ').trim();
+  if (s.length <= n) return s;
+  const cut = s.slice(0, n);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > n * 0.6 ? cut.lastIndexOf(' ') : n).replace(/[,;:\s]+$/, '')}…`;
+};
+function shortMap(): Map<string, string> {
+  const sig = db.prepare("SELECT COUNT(*) AS n, MAX(updated_at) AS u, SUM(LENGTH(data)) AS l FROM records WHERE collection = 'policies'").get() as { n: number; u: string; l: number };
+  const key = `${sig.n}|${sig.u}|${sig.l}`;
+  if (shortCache?.key === key) return shortCache.map;
+  const map = new Map<string, string>();
+  for (const p of all('policies')) {
+    const rules: string[] = Array.isArray(p.rules) ? p.rules : [];
+    const paras: Para[] = Array.isArray(p.paras) && p.paras.length === rules.length ? p.paras : [];
+    paras.forEach((x, i) => map.set(rules[i], `${paraRef(x)} – ${x.title}`));
+  }
+  shortCache = { key, map };
+  return map;
+}
+/** One rule as cited in lists and prints; rules not read para-wise are cut short. */
+export function shortRule(rule: string): string {
+  return shortMap().get(rule) ?? briefText(rule);
+}
+/** All the rules a scrutiny decision cites, short. */
+function shortRules(r: Rec): string {
+  const list: string[] = Array.isArray(r.scrutinyRules) && r.scrutinyRules.length ? r.scrutinyRules : r.scrutinyRule ? [String(r.scrutinyRule)] : [];
+  return list.map((x) => shortRule(String(x))).join('; ');
+}
+
 export function decorate(col: string, r: Rec, offices?: Map<string, string>, procs?: Map<string, string>, vacStatus?: Map<number, string>): Rec {
   if (col === 'vacations') {
     // Single record: look up the quarter's location here (lists add it in one pass in listQuery).
@@ -523,11 +616,11 @@ export function decorate(col: string, r: Rec, offices?: Map<string, string>, pro
     return { ...r, officeName: (r.applicationNo && (offices ?? officeByApplication()).get(r.applicationNo)) || '', proceedingsNo: (procs ?? proceedingsByOrder()).get(r.orderNo) ?? '', ...occupation(r) };
   if (col === 'applications') {
     const end = r.status === 'Allotted' || r.status === 'Rejected' || r.status === 'Withdrawn' ? null : isoDate();
-    const out: Rec = { ...r, waitingDays: end && r.applicationDate ? Math.max(0, daysBetween(r.applicationDate, end)) : null };
+    const out: Rec = { ...r, waitingDays: end && r.applicationDate ? Math.max(0, daysBetween(r.applicationDate, end)) : null, scrutinyRuleShort: shortRules(r) };
     // Suggested scrutiny decision for applications still awaiting a decision.
     if (r.status === 'Pending' || r.status === 'Scrutiny') {
       const a = assess(r);
-      out.autoCheck = { decision: a.decision, reason: a.reason, rule: a.rule, policy: a.policy?.title ?? null, failed: a.checks.filter((c) => !c.ok).map((c) => c.label) };
+      out.autoCheck = { decision: a.decision, reason: a.reason, rule: a.rule, ruleShort: a.rule ? shortRule(a.rule) : '', policy: a.policy?.title ?? null, failed: a.checks.filter((c) => !c.ok).map((c) => c.label) };
     }
     return out;
   }
@@ -559,6 +652,8 @@ const DEFAULT_SORT: Record<Collection, [string, 'asc' | 'desc']> = {
   retentions: ['fromDate', 'desc'],
   policies: ['issueDate', 'desc'],
   signatories: ['name', 'asc'],
+  audits: ['receivedDate', 'desc'],
+  forms: ['title', 'asc'],
 };
 
 const RESERVED = new Set(['page', 'pageSize', 'sort', 'dir', 'q', 'priorityFirst']);

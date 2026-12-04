@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Archive, FileText, FolderDown, FolderOpen, Inbox, Loader2, Printer } from 'lucide-react';
-import { api, getToken, ApiError } from '../lib/api';
-import { useMasters, useToast } from '../lib/context';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Archive, Download, FileSpreadsheet, FileText, FolderDown, FolderOpen, Image as ImageIcon, Inbox, Loader2, Plus, Printer, Trash2, Upload } from 'lucide-react';
+import { api, downloadUpload, getToken, ApiError, type Page, type Row } from '../lib/api';
+import { useAuth, useMasters, useToast } from '../lib/context';
+
 import { printBlankApplication, printUndertaking } from '../lib/printApplication';
-import { Badge, Button, Card, Label, Select, cx } from '../components/ui';
+import { Badge, Button, Card, Label, Select, cx, useConfirm } from '../components/ui';
 
 type DlFile = { fileId: string; name: string };
 type DlItem = { id: number; folder: string; label: string; detail: string; status: string; officeName: string; files: DlFile[] };
@@ -144,7 +145,7 @@ export default function Downloads() {
       </div>
 
       {kind === 'forms' ? (
-        <BlankForms />
+        <BlankFormsTab />
       ) : (
       <>
       <Card className="p-4">
@@ -239,6 +240,169 @@ export default function Downloads() {
   );
 }
 
+/** Opens a saved format to print: PDFs and images in a new tab (print from there); other files download. */
+async function openFormat(doc: { fileId: string; fileName: string; mime?: string }) {
+  const res = await fetch(`/api/uploads/${doc.fileId}`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new ApiError((await res.json().catch(() => null))?.error ?? 'The file could not be opened.', res.status);
+  const blob = await res.blob();
+  const type = blob.type || doc.mime || '';
+  const url = URL.createObjectURL(blob);
+  if (type === 'application/pdf' || type.startsWith('image/') || type === 'text/plain') {
+    const win = window.open(url, '_blank');
+    if (!win) window.location.assign(url);
+  } else {
+    // Word / Excel etc. cannot be shown by the browser: save it, then open and print it in Word / Excel.
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = doc.fileName || 'format';
+    a.click();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+const browserPrintable = (mime?: string) => !!mime && (mime === 'application/pdf' || mime.startsWith('image/') || mime === 'text/plain');
+const fileIcon = (mime?: string) => (mime?.startsWith('image/') ? ImageIcon : mime && /sheet|excel/.test(mime) ? FileSpreadsheet : FileText);
+
+/** Formats kept by the office (any file), added and removed here, to print whenever needed. */
+function SavedFormats() {
+  const toast = useToast();
+  const confirm = useConfirm();
+  const { canEdit } = useAuth();
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(() => {
+    api<Page>('/c/forms', { query: { pageSize: 'all' } }).then((p) => setRows(p.rows)).catch((e) => (toast.error(e), setRows([])));
+  }, [toast]);
+  useEffect(load, [load]);
+
+  const reset = () => (setAdding(false), setTitle(''), setDescription(''), setFile(null), setError(''));
+
+  const save = async () => {
+    if (!title.trim()) return setError('Give the format a name.');
+    if (!file) return setError('Choose the file of the format.');
+    if (file.size > 20 * 1024 * 1024) return setError('The file is larger than 20 MB.');
+    setBusy(true);
+    setError('');
+    try {
+      const fd = new FormData();
+      fd.append('purpose', 'form');
+      fd.append('file', file);
+      const up = await api<{ id: string; name: string; mime: string }>('/uploads', { method: 'POST', body: fd });
+      await api('/c/forms', { method: 'POST', body: { title: title.trim(), description: description.trim(), document: { fileId: up.id, fileName: up.name, mime: up.mime } } });
+      toast.success(`Format “${title.trim()}” added.`);
+      reset();
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (f: Row) => {
+    if (!(await confirm({ title: 'Remove format', message: <>Remove the format <b>{f.title}</b>? It will no longer be listed here.</>, confirmLabel: 'Remove', danger: true }))) return;
+    try {
+      await api(`/c/forms/${f.id}`, { method: 'DELETE' });
+      toast.success(`Format “${f.title}” removed.`);
+      load();
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+
+  return (
+    <Card className="mt-4 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-brand-50 px-4 py-2">
+        <span className="flex items-center gap-2 text-sm font-bold text-brand-800"><FolderOpen className="size-4 text-amber-600" /> Saved Formats {rows && <span className="rounded-full bg-brand-700 px-2 text-xs text-white">{rows.length}</span>}</span>
+        {canEdit && !adding && <Button size="sm" icon={Plus} onClick={() => setAdding(true)}>Add Format</Button>}
+      </div>
+
+      {adding && (
+        <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-4">
+          <div className="grid gap-3 md:grid-cols-2">
+            <div>
+              <Label htmlFor="fmt-title" required>Format Name</Label>
+              <input id="fmt-title" className="input" value={title} placeholder="e.g. Vacation Certificate, NOC, Handing / Taking Over" onChange={(e) => (setTitle(e.target.value), setError(''))} />
+            </div>
+            <div>
+              <Label htmlFor="fmt-desc">Note (optional)</Label>
+              <input id="fmt-desc" className="input" value={description} placeholder="What it is used for" onChange={(e) => setDescription(e.target.value)} />
+            </div>
+            <div className="md:col-span-2">
+              <Label required>File</Label>
+              <input
+                ref={fileRef}
+                type="file"
+                className="hidden"
+                accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.odt,.ods,.ppt,.pptx,.txt"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  e.target.value = '';
+                  setFile(f);
+                  setError('');
+                  if (f && !title.trim()) setTitle(f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
+                }}
+              />
+              <div className="flex flex-wrap items-center gap-3">
+                <Button icon={Upload} onClick={() => fileRef.current?.click()}>Choose File</Button>
+                <span className="text-sm text-slate-700">{file ? `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)` : <span className="text-slate-500">No file chosen</span>}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">PDF, JPG / PNG, Word, Excel, PowerPoint, OpenDocument or text – up to 20 MB. PDFs and images open ready to print; Word / Excel files download to print from Word / Excel.</p>
+            </div>
+          </div>
+          {error && <p role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+          <div className="mt-3 flex gap-2">
+            <Button variant="primary" icon={busy ? Loader2 : Plus} disabled={busy} className={cx(busy && '[&_svg]:animate-spin')} onClick={save}>{busy ? 'Adding…' : 'Add Format'}</Button>
+            <Button onClick={reset} disabled={busy}>Cancel</Button>
+          </div>
+        </div>
+      )}
+
+      {rows === null ? (
+        <p className="px-4 py-4 text-sm text-slate-500">Loading…</p>
+      ) : !rows.length ? (
+        <p className="px-4 py-5 text-sm text-slate-500">No formats saved yet.{canEdit && <> Click <b>Add Format</b> to keep any format here (PDF, Word, Excel, image…) and print it whenever needed.</>}</p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {rows.map((f) => {
+            const Icon = fileIcon(f.document?.mime);
+            const printable = browserPrintable(f.document?.mime);
+            return (
+              <li key={f.id} className="flex flex-wrap items-center gap-4 px-4 py-3.5">
+                <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-md">
+                  <Icon className="size-5" />
+                </span>
+                <div className="min-w-60 flex-1">
+                  <div className="font-semibold text-slate-900">{f.title}</div>
+                  <div className="text-sm text-slate-600">{f.description ? `${f.description} · ` : ''}<span className="text-slate-500">{f.document?.fileName}</span></div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {f.document?.fileId && (
+                    <>
+                      <Button variant="primary" icon={printable ? Printer : Download} onClick={() => openFormat(f.document).catch(toast.error)} title={printable ? 'Opens the format; print it from there' : 'Downloads the file; open it in Word / Excel to print'}>
+                        {printable ? 'Print / Open' : 'Open to Print'}
+                      </Button>
+                      {printable && <Button icon={Download} onClick={() => downloadUpload(f.document.fileId, f.document.fileName).catch(toast.error)}>Download</Button>}
+                    </>
+                  )}
+                  {canEdit && <Button icon={Trash2} className="border-red-600 text-red-700 hover:bg-red-50" onClick={() => remove(f)}>Remove</Button>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
 /** Blank formats that can be printed and handed to an individual to fill in and apply. */
 function BlankForms() {
   const toast = useToast();
@@ -278,5 +442,14 @@ function BlankForms() {
         Tip: in the print window choose <b>Save as PDF</b> to keep a copy you can email or share.
       </p>
     </Card>
+  );
+}
+
+function BlankFormsTab() {
+  return (
+    <>
+      <BlankForms />
+      <SavedFormats />
+    </>
   );
 }

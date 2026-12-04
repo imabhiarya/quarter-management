@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { ListOrdered, Plus, Save, Trash2, Undo2 } from 'lucide-react';
 import { api, type Row } from '../lib/api';
-import { useAuth, useToast } from '../lib/context';
+import { useAuth, useMasters, useToast } from '../lib/context';
+import { cleanRule, ruleKey, ruleLabel, ruleProblem, type PriorityRule } from '../lib/priority';
 import { Button, Select, cx } from './ui';
 
-/** One priority: applicants of this office (blank = any office) and this type (blank = any type). */
-export type PriorityRule = { office: string; type: string };
+export type { PriorityRule };
+export { ruleLabel };
 
-export const PRIORITY_TYPES = [
+const TYPE_OPTIONS = [
   { value: 'Change of Accn', label: 'Change of Accn' },
   { value: 'Fresh', label: 'Fresh' },
 ];
@@ -23,7 +24,7 @@ export function usePriorityRules() {
   const [version, setVersion] = useState(0);
   const load = useCallback(() => {
     api<{ priorityRules?: PriorityRule[] }>('/config')
-      .then((c) => setRules(Array.isArray(c.priorityRules) ? c.priorityRules : []))
+      .then((c) => setRules(Array.isArray(c.priorityRules) ? c.priorityRules.map(cleanRule) : []))
       .catch(() => setRules([]));
   }, []);
   useEffect(() => {
@@ -39,15 +40,21 @@ export function usePriorityRules() {
   return { rules, version, save };
 }
 
-export const ruleLabel = (r: PriorityRule) => `${r.office || 'Any office'} · ${r.type || 'Any type'}`;
-
 /** One-line description of the order in force, for page notes and printouts. */
 export const priorityText = (rules: PriorityRule[] | null) =>
   rules?.length ? `${rules.map((r, i) => `P${i + 1} ${ruleLabel(r)}`).join(' → ')} → P${rules.length + 1} Others` : 'Seniority only (date of enrolment)';
 
+/** Small label over a field when a priority row wraps (narrow screens); the column header replaces it on wide ones. */
+function F({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <label className={cx('block min-w-0', className)}><span className="mb-0.5 block text-[11px] font-semibold text-slate-600 xl:hidden">{label}</span>{children}</label>
+  );
+}
+
 export function PriorityControls({ rules, onSave, className }: { rules: PriorityRule[] | null; onSave: (r: PriorityRule[]) => Promise<void>; className?: string }) {
   // Only the Administrator sets the allotment priority; everyone else sees it read-only.
   const { isAdmin: canEdit } = useAuth();
+  const { masters } = useMasters();
   const toast = useToast();
   const [draft, setDraft] = useState<PriorityRule[]>([]);
   const [offices, setOffices] = useState<string[]>([]);
@@ -67,7 +74,9 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
       n.splice(to, 0, r);
       return n;
     });
-  const dupes = new Set(draft.map((r, i) => (draft.findIndex((x) => x.office.toLowerCase() === r.office.toLowerCase() && x.type === r.type) < i ? i : -1)).filter((i) => i >= 0));
+  const dupes = new Set(draft.map((r, i) => (draft.findIndex((x) => ruleKey(x) === ruleKey(r)) < i ? i : -1)).filter((i) => i >= 0));
+  const problems = draft.map((r) => ruleProblem(r));
+  const bad = problems.some(Boolean);
 
   const save = async () => {
     setSaving(true);
@@ -82,6 +91,8 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
   };
 
   const officeOpts = [...new Set([...offices, ...draft.map((r) => r.office).filter(Boolean)])].sort();
+  const groundOpts = [...new Set([...(masters.applicationGrounds ?? ['Regular', 'Medical', 'Special Sanction']), ...draft.map((r) => r.ground ?? '').filter(Boolean)])];
+  const COLS = 'xl:grid-cols-[120px_minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_150px_150px_36px]';
 
   return (
     <div className={cx('rounded-xl border border-violet-200 bg-gradient-to-r from-violet-50 via-white to-amber-50 px-4 py-3', className)}>
@@ -92,9 +103,9 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
         </h3>
         {canEdit && (
           <div className="flex gap-2">
-            <Button size="sm" icon={Plus} onClick={() => setDraft((d) => [...d, { office: '', type: '' }])} disabled={draft.length >= 20}>Add Priority</Button>
+            <Button size="sm" icon={Plus} onClick={() => setDraft((d) => [...d, cleanRule({})])} disabled={draft.length >= 20}>Add Priority</Button>
             {dirty && <Button size="sm" icon={Undo2} onClick={() => setDraft(rules ?? [])}>Undo</Button>}
-            <Button size="sm" variant="primary" icon={Save} loading={saving} disabled={!dirty || dupes.size > 0} onClick={save}>Save Priority</Button>
+            <Button size="sm" variant="primary" icon={Save} loading={saving} disabled={!dirty || dupes.size > 0 || bad} onClick={save}>Save Priority</Button>
           </div>
         )}
       </div>
@@ -108,22 +119,25 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
         </p>
       ) : (
         <div className="space-y-2">
-          <div className="hidden grid-cols-[140px_1fr_1fr_40px] gap-2 px-1 text-xs font-semibold text-slate-600 sm:grid">
-            <span>Priority</span><span>Office</span><span>Type of Priority</span><span />
+          <div className={cx('hidden gap-2 px-1 text-xs font-semibold text-slate-600 xl:grid', COLS)}>
+            <span>Priority</span><span>Office</span><span>Type of Application</span><span>Ground of Application</span><span>Date of Enrolment – From</span><span>Date of Enrolment – To</span><span />
           </div>
           {draft.map((r, i) => (
-            <div key={i} className={cx('grid items-center gap-2 rounded-lg sm:grid-cols-[140px_1fr_1fr_40px]', dupes.has(i) && 'ring-2 ring-red-300')}>
-              <Select
+            <div key={i} className={cx('grid items-end gap-2 rounded-lg border border-violet-100 bg-white/60 p-2 sm:grid-cols-3 xl:items-center xl:border-0 xl:bg-transparent xl:p-0', COLS, (dupes.has(i) || problems[i]) && 'ring-2 ring-red-300')}>
+              <F label="Priority"><Select
                 id={`prio-${i}`}
                 value={String(i)}
                 disabled={!canEdit}
                 onChange={(v) => moveTo(i, Number(v))}
                 options={draft.map((_, j) => ({ value: String(j), label: `Priority ${j + 1}` }))}
-              />
-              <Select id={`prio-office-${i}`} value={r.office} disabled={!canEdit} onChange={(v) => setRow(i, { office: v })} options={officeOpts} placeholder="Any office" />
-              <Select id={`prio-type-${i}`} value={r.type} disabled={!canEdit} onChange={(v) => setRow(i, { type: v })} options={PRIORITY_TYPES} placeholder="Any type (Change & Fresh)" />
+              /></F>
+              <F label="Office"><Select id={`prio-office-${i}`} value={r.office} disabled={!canEdit} onChange={(v) => setRow(i, { office: v })} options={officeOpts} placeholder="Any office" /></F>
+              <F label="Type of Application"><Select id={`prio-type-${i}`} value={r.type} disabled={!canEdit} onChange={(v) => setRow(i, { type: v })} options={TYPE_OPTIONS} placeholder="Any type (Change & Fresh)" /></F>
+              <F label="Ground of Application"><Select id={`prio-ground-${i}`} value={r.ground ?? ''} disabled={!canEdit} onChange={(v) => setRow(i, { ground: v })} options={groundOpts} placeholder="Any ground" /></F>
+              <F label="Date of Enrolment – From"><input id={`prio-from-${i}`} type="date" aria-label={`Priority ${i + 1}: date of enrolment from`} title="Enrolled on or after (leave blank for any)" className="input" disabled={!canEdit} value={r.enrolFrom ?? ''} onChange={(e) => setRow(i, { enrolFrom: e.target.value })} /></F>
+              <F label="Date of Enrolment – To"><input id={`prio-to-${i}`} type="date" aria-label={`Priority ${i + 1}: date of enrolment to`} title="Enrolled on or before (leave blank for any)" className="input" disabled={!canEdit} value={r.enrolTo ?? ''} onChange={(e) => setRow(i, { enrolTo: e.target.value })} /></F>
               {canEdit ? (
-                <button type="button" className="grid size-9 place-items-center rounded-lg text-red-600 hover:bg-red-50" aria-label={`Remove priority ${i + 1}`} onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>
+                <button type="button" className="grid size-9 place-items-center justify-self-end sm:col-span-3 xl:col-span-1 rounded-lg text-red-600 hover:bg-red-50" aria-label={`Remove priority ${i + 1}`} onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>
                   <Trash2 className="size-4" />
                 </button>
               ) : <span />}
@@ -134,11 +148,12 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
             <span className="text-sm text-slate-600">All other applicants</span>
           </div>
           {dupes.size > 0 && <p className="text-sm font-semibold text-red-600">A highlighted priority repeats an earlier one. Change or remove it.</p>}
+          {problems.map((m, i) => m && <p key={i} className="text-sm font-semibold text-red-600">Priority {i + 1}: {m}</p>)}
         </div>
       )}
       <p className="mt-2 text-xs text-slate-600">
         {!canEdit && <b>Set by the Administrator (Settings → Allotment Priority). </b>}
-        Each applicant goes into the first priority they match. Within each priority, seniority is by <b>date of enrolment in service</b> (earliest first), then date of application.
+        Each applicant goes into the first priority they match on <b>office</b>, <b>type of application</b>, <b>ground</b> and <b>date of enrolment</b> (blank = any). Within each priority, seniority is by <b>date of enrolment in service</b> (earliest first), then date of application.
         {dirty && <b className="text-amber-700"> Unsaved changes — click Save Priority to apply.</b>}
       </p>
     </div>

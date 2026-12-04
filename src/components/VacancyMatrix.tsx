@@ -12,7 +12,6 @@ type Cell = { vacant: VacantQ[]; waiting: number };
 type Matrix = { groupBy: 'location' | 'station'; categories: string[]; rows: { group: string; cells: Record<string, Cell>; vacant: number; waiting: number }[]; totalVacant: number; totalWaiting: number };
 
 const entitled = (a: Row) => a.entitlement || a.categoryRequested || '';
-const rankName = (r: Row) => `${r.rank && r.rank !== 'Civilian' ? `${r.rank} ` : ''}${r.name}`;
 
 /** Vacant quarters and waiting applicants, location (or station) × type — for allotting at the applicant's chosen location. */
 export function VacancyMatrix({ query }: { query: Record<string, string> }) {
@@ -148,7 +147,8 @@ function CellModal({ by, group, category, cell, onClose }: { by: 'location' | 's
               <tr>
                 <th className="text-center">Seniority</th>
                 <th>Priority</th>
-                <th>Rank &amp; Name</th>
+                <th>Rank</th>
+                <th>Name</th>
                 <th>Service No.</th>
                 <th>Office</th>
                 <th>Type</th>
@@ -161,7 +161,8 @@ function CellModal({ by, group, category, cell, onClose }: { by: 'location' | 's
                 <tr key={a.id}>
                   <td className="text-center font-bold text-brand-700">{a.seniorityNo}</td>
                   <td>{a.priorityLabel ? <PriorityChip row={a} /> : '—'}</td>
-                  <td className="font-medium">{rankName(a)}</td>
+                  <td>{a.rank || '—'}</td>
+                  <td className="font-medium">{a.name}</td>
                   <td>{a.serviceNo}</td>
                   <td>{a.officeName || '—'}</td>
                   <td>{a.applicationType === 'Change of Accn' ? 'Change' : 'Fresh'}</td>

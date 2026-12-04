@@ -13,6 +13,8 @@ type AuthCtx = {
   isAdmin: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
+  /** Replaces the signed-in user's details after they change them (e.g. security question). */
+  updateUser: (u: User) => void;
 };
 const Auth = createContext<AuthCtx>(null!);
 
@@ -46,7 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, ready, login, logout, canEdit: !!user && user.role !== 'Committee Member', isAdmin: user?.role === 'Administrator' }),
+    () => ({ user, ready, login, logout, updateUser: setUser, canEdit: !!user && user.role !== 'Committee Member', isAdmin: user?.role === 'Administrator' }),
     [user, ready, login, logout],
   );
   return <Auth.Provider value={value}>{children}</Auth.Provider>;
@@ -88,6 +90,10 @@ export const MASTER_LABELS: Record<string, string> = {
   trades: 'Trades',
   payLevels: 'Pay Levels',
   payCells: 'Pay Cells',
+  gradePays: 'Grade Pay',
+  payingAuthorities: 'Paying Authorities',
+  auditTypes: 'Audit / Reference Types',
+  maritalStatuses: 'Marital Status',
   vacationReasons: 'Vacation Reasons',
   documentTypes: 'Document Types',
   designations: 'Agenda Action By',

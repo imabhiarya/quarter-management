@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArchiveRestore, CalendarClock, DatabaseBackup, Download, FolderOpen, HardDriveDownload, Loader2, RotateCcw, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, ArchiveRestore, CalendarClock, CheckCircle2, DatabaseBackup, Download, FolderOpen, HardDriveDownload, Loader2, MonitorUp, RotateCcw, Save, ShieldCheck, Trash2, Upload, Usb } from 'lucide-react';
 import { api, getToken, ApiError } from '../lib/api';
 import { useAuth, useToast } from '../lib/context';
 import { fmtDateTime } from '../lib/format';
@@ -7,6 +7,9 @@ import { Button, Card, IconButton, PageHeader, cx, useConfirm } from '../compone
 
 type Backup = { name: string; kind: 'Manual' | 'Automatic' | 'Before Restore'; createdAt: string; size: number; records?: number; documents?: number };
 type Restored = { safety: Backup; records: number; documents: number };
+type CopyStatus = { folder: string; lastCopyAt?: string; lastCopyName?: string; lastError?: string; lastErrorAt?: string };
+type Data = { folder: string; copy?: CopyStatus; backups: Backup[] };
+type Drive = { folder: string; label: string; kind: 'Pen drive' | 'OneDrive' | 'Disk' | 'Network'; freeGB: number | null; sameDisk: boolean; recommended: boolean };
 
 const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const KIND_TONE: Record<Backup['kind'], string> = {
@@ -30,16 +33,24 @@ export default function BackupPage() {
   const { isAdmin } = useAuth();
   const toast = useToast();
   const confirm = useConfirm();
-  const [data, setData] = useState<{ folder: string; backups: Backup[] } | null>(null);
+  const [data, setData] = useState<Data | null>(null);
+  const [copyFolder, setCopyFolder] = useState('');
+  const [drives, setDrives] = useState<Drive[] | null>(null);
+  const loadDrives = useCallback(() => {
+    setDrives(null);
+    api<Drive[]>('/backups/drives').then(setDrives).catch(() => setDrives([]));
+  }, []);
   const [busy, setBusy] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(() => {
-    api<{ folder: string; backups: Backup[] }>('/backups').then(setData).catch((e) => (toast.error(e), setData({ folder: '', backups: [] })));
+    api<Data>('/backups')
+      .then((d) => (setData(d), setCopyFolder(d.copy?.folder ?? '')))
+      .catch((e) => (toast.error(e), setData({ folder: '', backups: [] })));
   }, [toast]);
   useEffect(() => {
-    if (isAdmin) load();
-  }, [isAdmin, load]);
+    if (isAdmin) (load(), loadDrives());
+  }, [isAdmin, load, loadDrives]);
 
   if (!isAdmin)
     return (
@@ -123,6 +134,21 @@ export default function BackupPage() {
     }
   };
 
+  const saveCopyFolder = async () => {
+    setBusy('copy');
+    try {
+      const c = await api<CopyStatus>('/backups/copy-folder', { method: 'PUT', body: { folder: copyFolder } });
+      toast.success(c.folder ? `Second copy folder set. A fresh backup has been saved to ${c.folder}.` : 'Second copy turned off.');
+      load();
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const copy = data?.copy;
+  const copyFailed = !!copy?.folder && !!copy.lastError && (!copy.lastCopyAt || (copy.lastErrorAt ?? '') > copy.lastCopyAt);
   const last = data?.backups[0];
   const lastAuto = data?.backups.find((b) => b.kind === 'Automatic');
 
@@ -140,7 +166,7 @@ export default function BackupPage() {
             <Button variant="primary" icon={Download} loading={busy === 'download'} disabled={!!busy} onClick={() => create(true)}>Backup &amp; Download</Button>
             <Button icon={DatabaseBackup} loading={busy === 'create'} disabled={!!busy} onClick={() => create(false)}>Backup on this Computer</Button>
           </div>
-          <p className="mt-3 text-xs text-slate-500">Tip: copy the downloaded file to a pen drive or another computer, so the data is safe even if this computer fails.</p>
+          <p className="mt-3 text-xs text-slate-500">The ZIP holds everything needed to bring AWAS back on another computer. Keep a copy off this computer (see Second Copy below).</p>
         </Card>
 
         <Card className="p-5">
@@ -162,6 +188,103 @@ export default function BackupPage() {
           <Button icon={busy === 'file' ? Loader2 : Upload} disabled={!!busy} className={cx(busy === 'file' && '[&_svg]:animate-spin')} onClick={() => fileRef.current?.click()}>
             {busy === 'file' ? 'Restoring…' : 'Choose Backup File…'}
           </Button>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className={cx('p-5', copyFailed ? 'border-red-300' : !copy?.folder && 'border-amber-300')}>
+          <h2 className="mb-1 flex items-center gap-2 text-lg font-bold text-brand-700"><Usb className="size-5" /> Second Copy – Safe Place</h2>
+          <p className="mb-3 text-sm text-slate-600">
+            Every backup (daily and manual) is <b>also saved to this folder</b>, so the data survives even if this computer fails.
+            Use a <b>pen drive</b>, another disk, or a <b>OneDrive</b> folder.
+          </p>
+          <div className="mb-2 flex flex-wrap items-end gap-2">
+            <div className="min-w-64 flex-1">
+              <label htmlFor="copy-drive" className="mb-1 block text-sm font-semibold text-slate-700">Select drive</label>
+              <select
+                id="copy-drive"
+                className="input"
+                value={drives?.find((d) => d.folder.toLowerCase() === copyFolder.trim().toLowerCase())?.folder ?? ''}
+                onChange={(e) => e.target.value && setCopyFolder(e.target.value)}
+                disabled={!drives}
+              >
+                <option value="">{drives === null ? 'Looking for drives…' : drives.length ? '— Choose a drive / pen drive / OneDrive —' : 'No drives found – type the folder below'}</option>
+                {drives?.map((d) => (
+                  <option key={d.folder} value={d.folder}>
+                    {d.recommended ? '★ ' : ''}{d.label}{d.freeGB != null ? ` · ${d.freeGB} GB free` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <Button icon={RotateCcw} disabled={drives === null} onClick={loadDrives} title="Look again, e.g. after plugging in a pen drive">Refresh Drives</Button>
+          </div>
+          {(() => {
+            const d = drives?.find((x) => x.folder.toLowerCase() === copyFolder.trim().toLowerCase());
+            if (!d) return null;
+            return d.sameDisk ? (
+              <p className="mb-2 flex items-start gap-1.5 text-xs text-amber-800"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> This is the same disk the app runs on – if this disk fails, the copy goes with it. Prefer a pen drive or OneDrive.</p>
+            ) : d.kind === 'Disk' ? (
+              <p className="mb-2 text-xs text-slate-500">Another drive on this computer. Safe if Windows breaks, but if it is the same physical disk, a pen drive or OneDrive is safer.</p>
+            ) : (
+              <p className="mb-2 flex items-start gap-1.5 text-xs text-green-800"><CheckCircle2 className="mt-0.5 size-3.5 shrink-0" /> {d.kind === 'OneDrive' ? 'Saved in OneDrive, so also kept in the cloud.' : d.kind === 'Pen drive' ? 'Pen drive – keep it plugged in for the daily copy, and store it safely.' : 'Network folder – kept off this computer.'}</p>
+            );
+          })()}
+          <label htmlFor="copy-folder" className="mb-1 block text-sm font-semibold text-slate-700">Folder</label>
+          <div className="flex flex-wrap gap-2">
+            <input
+              id="copy-folder"
+              className="input min-w-64 flex-1 font-mono text-sm"
+              placeholder={String.raw`e.g. E:\AWAS-Backup  or  D:\AWAS-Backup`}
+              aria-label="Second copy folder"
+              value={copyFolder}
+              onChange={(e) => setCopyFolder(e.target.value)}
+            />
+            <Button variant="primary" icon={Save} loading={busy === 'copy'} disabled={!!busy || !copyFolder.trim() || copyFolder.trim() === (copy?.folder ?? '')} onClick={saveCopyFolder}>
+              Save &amp; Copy Now
+            </Button>
+            {copy?.folder && (
+              <Button icon={Trash2} disabled={!!busy} onClick={async () => {
+                if (!(await confirm({ title: 'Turn off second copy', message: <>Stop copying backups to <b>{copy.folder}</b>? Backups already there are kept.</>, confirmLabel: 'Turn Off', danger: true }))) return;
+                setCopyFolder('');
+                setBusy('copy');
+                try {
+                  await api('/backups/copy-folder', { method: 'PUT', body: { folder: '' } });
+                  toast.success('Second copy turned off.');
+                  load();
+                } catch (e) {
+                  toast.error(e);
+                } finally {
+                  setBusy('');
+                }
+              }}>Turn Off</Button>
+            )}
+          </div>
+          <div className="mt-3 text-sm">
+            {!copy?.folder ? (
+              <p className="flex items-start gap-1.5 text-amber-800"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> Not set: backups are only on this computer. If it fails, they are lost with it.</p>
+            ) : copyFailed ? (
+              <p className="flex items-start gap-1.5 text-red-700"><AlertTriangle className="mt-0.5 size-4 shrink-0" /> Last copy failed ({fmtDateTime(copy.lastErrorAt!)}): {copy.lastError}</p>
+            ) : (
+              <p className="flex items-start gap-1.5 text-green-800">
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                <span>Copying to <b className="font-mono text-xs">{copy.folder}</b>{copy.lastCopyAt && <> · last copied {fmtDateTime(copy.lastCopyAt)}</>}</span>
+              </p>
+            )}
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <h2 className="mb-1 flex items-center gap-2 text-lg font-bold text-brand-700"><MonitorUp className="size-5" /> Moving to a New Computer</h2>
+          <p className="mb-2 text-sm text-slate-600">If this computer fails, everything can be brought back on a new one from the latest backup ZIP:</p>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-800">
+            <li>Take the latest <b>AWAS-backup-….zip</b> from the second-copy folder / pen drive (or a downloaded one).</li>
+            <li>Install AWAS on the new computer and start it.</li>
+            <li>Open it in the browser – a new installation shows <b>Set up AWAS</b>. Choose <b>Restore from Backup</b> and select the ZIP.</li>
+            <li><b>All data, documents, settings and the same users</b> come back. Sign in with your usual user ID and password.</li>
+            <li>(If AWAS is already in use there: sign in as Administrator → <b>Choose Backup File…</b> → <b>Restore</b>.)</li>
+            <li>Set the <b>Second Copy</b> folder again on the new computer.</li>
+          </ol>
+          <p className="mt-2 text-xs text-slate-500">These steps are also written inside every backup ZIP (README – HOW TO RESTORE.txt).</p>
         </Card>
       </div>
 

@@ -37,7 +37,7 @@ export function defaultLetterTitle(rows: Row[]): string {
 }
 
 /** Signature images are protected uploads; embed them in the printout as data URLs. */
-async function signatureDataUrl(fileId: string): Promise<string | null> {
+export async function signatureDataUrl(fileId: string): Promise<string | null> {
   try {
     const res = await fetch(`/api/uploads/${fileId}`, { headers: { Authorization: `Bearer ${getToken()}` } });
     if (!res.ok) return null;
@@ -112,9 +112,9 @@ const TABLES: Record<LetterKind, { endpoint: string; notesKey: keyof Config; hea
   retention: {
     endpoint: '/retentions/letter',
     notesKey: 'retentionNotes',
-    head: '<th style="width:34px">S.No</th><th>MES / Service No.</th><th>Rank / Trade</th><th>Name</th><th>Unit</th><th>Qtr No, Type &amp; Location</th><th>Case</th><th>Period Sanctioned</th><th>Grounds</th>',
+    head: '<th style="width:34px">S.No</th><th>MES / Service No.</th><th>Rank / Trade</th><th>Name</th><th>Unit</th><th>Qtr No, Type &amp; Location</th><th>Case</th><th>Period Sanctioned</th><th>Grounds &amp; Authority</th>',
     row: (r, i) =>
-      `<td>${i + 1}</td><td>${esc(r.serviceNo ?? '—')}</td><td>${esc(rankTrade(r))}</td><td>${esc(r.name)}</td><td>${esc(r.officeName || '—')}</td>${qtrCell(r)}<td>${esc(r.caseType)}${r.status && r.status !== 'Approved' ? `<br><b>(${esc(r.status)})</b>` : ''}</td><td style="white-space:nowrap">${fmtDate(r.fromDate)}<br>to ${fmtDate(r.toDate)}</td><td>${esc(r.reason ?? '')}</td>`,
+      `<td>${i + 1}</td><td>${esc(r.serviceNo ?? '—')}</td><td>${esc(rankTrade(r))}</td><td>${esc(r.name)}</td><td>${esc(r.officeName || '—')}</td>${qtrCell(r)}<td>${esc(r.caseType)}${r.status && r.status !== 'Approved' ? `<br><b>(${esc(r.status)})</b>` : ''}</td><td style="white-space:nowrap">${fmtDate(r.fromDate)}<br>to ${fmtDate(r.toDate)}</td><td>${esc(r.reason ?? '')}${r.policyTitle ? `<br><span style="font-size:.92em">Under ${r.policyRuleShort ? `${esc(r.policyRuleShort)} of ` : ''}<b>${esc(r.policyTitle)}</b></span>` : ''}</td>`,
   },
 };
 

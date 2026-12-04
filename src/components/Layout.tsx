@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { NavLink, Link, useLocation } from 'react-router';
 import {
   House, LayoutDashboard, Building2, CalendarDays, FilePlus2, Users, ClipboardCheck, ListOrdered, Award, KeyRound, DoorOpen,
-  ScrollText, FileText, RefreshCcw, BarChart3, Settings, Bell, ChevronDown, MapPin, DatabaseBackup, LogOut, Lock, Menu, X, RotateCw,
+  ScrollText, FileText, RefreshCcw, FileSearch, BarChart3, Settings, Bell, ChevronDown, MapPin, DatabaseBackup, LogOut, Lock, Menu, X, RotateCw, ShieldQuestion,
   type LucideIcon,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { applyTheme } from '../lib/theme';
 import { loadPrintSettings } from '../lib/printSettings';
-import { useAuth, useToast } from '../lib/context';
+import { useAuth, useToast, type User } from '../lib/context';
+import { SECURITY_QUESTIONS, OWN_QUESTION } from '../lib/securityQuestions';
 import { Button, Label, Modal, cx } from './ui';
 
 /** Each page has its own colour pair (gradient start → end) and belongs to a section of the menu. */
@@ -19,12 +21,14 @@ export const NAV: { to: string; label: string; icon: LucideIcon; section: string
   { to: '/applicant-register', label: 'Applicant Register', icon: Users, section: 'Applications', c: ['#8b5cf6', '#6d28d9'] },
   { to: '/application-scrutiny', label: 'Application Scrutiny', icon: ClipboardCheck, section: 'Applications', c: ['#f59e0b', '#b45309'] },
   { to: '/seniority-list', label: 'Seniority List', icon: Award, section: 'Applications', c: ['#eab308', '#a16207'] },
+  // In the order the work flows: allot → waiting list → board proceedings → orders → take-over.
   { to: '/quarter-allotment', label: 'Quarter Allotment', icon: KeyRound, section: 'Allotment', c: ['#ec4899', '#be185d'] },
-  { to: '/quarter-occupation', label: 'Quarter Occupation', icon: DoorOpen, section: 'Allotment', c: ['#14b8a6', '#0f766e'] },
   { to: '/waiting-list', label: 'Waiting List', icon: ListOrdered, section: 'Allotment', c: ['#6366f1', '#4338ca'] },
-  { to: '/proceedings', label: 'Proceedings', icon: ScrollText, section: 'Records', c: ['#a855f7', '#7e22ce'] },
-  { to: '/allotment-orders', label: 'Allotment Orders', icon: FileText, section: 'Records', c: ['#0ea5e9', '#0369a1'] },
+  { to: '/proceedings', label: 'Proceedings', icon: ScrollText, section: 'Allotment', c: ['#a855f7', '#7e22ce'] },
+  { to: '/allotment-orders', label: 'Allotment Orders', icon: FileText, section: 'Allotment', c: ['#0ea5e9', '#0369a1'] },
+  { to: '/quarter-occupation', label: 'Quarter Occupation', icon: DoorOpen, section: 'Allotment', c: ['#14b8a6', '#0f766e'] },
   { to: '/retention-extension', label: 'Retention / Extension', icon: RefreshCcw, section: 'Records', c: ['#f97316', '#c2410c'] },
+  { to: '/audit', label: 'Audit / RTI / CP GRAM', icon: FileSearch, section: 'Records', c: ['#e11d48', '#9f1239'] },
   { to: '/reports', label: 'Reports & Returns', icon: BarChart3, section: 'Admin', c: ['#22c55e', '#15803d'] },
   { to: '/settings', label: 'Settings', icon: Settings, section: 'Admin', c: ['#64748b', '#334155'] },
   { to: '/backup', label: 'Backup & Restore', icon: DatabaseBackup, section: 'Admin', c: ['#0d9488', '#155e75'] },
@@ -130,10 +134,67 @@ function ChangePassword({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** Set or change the question asked on the login page's Forgot Password. */
+function SecurityQuestion({ onClose }: { onClose: () => void }) {
+  const { user, updateUser } = useAuth();
+  const current = String(user?.securityQuestion ?? '');
+  const ready = (SECURITY_QUESTIONS as readonly string[]).includes(current);
+  const [choice, setChoice] = useState<string>(current ? (ready ? current : OWN_QUESTION) : SECURITY_QUESTIONS[0]);
+  const [own, setOwn] = useState(ready ? '' : current);
+  const [answer, setAnswer] = useState('');
+  const [pw, setPw] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const question = choice === OWN_QUESTION ? own.trim() : choice;
+    if (question.length < 5) return setError('Write your question.');
+    if (answer.trim().length < 2) return setError('Give an answer.');
+    setBusy(true);
+    try {
+      updateUser(await api<User>('/auth/security-question', { method: 'POST', body: { currentPassword: pw, question, answer } }));
+      toast.success('Security question saved. Use it on the login page if you forget your password.');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Security Question"
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="sq-form" variant="primary" loading={busy}>Save</Button>
+        </>
+      }
+    >
+      <form id="sq-form" onSubmit={submit} className="space-y-3">
+        <p className="text-sm text-slate-600">If you forget your password, the login page asks this question. The right answer lets you set a new password yourself. Capital letters and extra spaces do not matter.</p>
+        <div>
+          <Label htmlFor="sq-q" required>Question</Label>
+          <select id="sq-q" className="input" value={choice} onChange={(e) => setChoice(e.target.value)}>
+            {[...SECURITY_QUESTIONS, OWN_QUESTION].map((q) => <option key={q}>{q}</option>)}
+          </select>
+        </div>
+        {choice === OWN_QUESTION && <div><Label htmlFor="sq-own" required>Your question</Label><input id="sq-own" className="input" value={own} onChange={(e) => setOwn(e.target.value)} /></div>}
+        <div><Label htmlFor="sq-a" required>Answer</Label><input id="sq-a" className="input" autoComplete="off" value={answer} onChange={(e) => setAnswer(e.target.value)} /></div>
+        <div><Label htmlFor="sq-pw" required>Your current password</Label><input id="sq-pw" type="password" autoComplete="current-password" className="input" value={pw} onChange={(e) => setPw(e.target.value)} /></div>
+        {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+      </form>
+    </Modal>
+  );
+}
+
 function UserMenu() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [pw, setPw] = useState(false);
+  const [sq, setSq] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useOutside(ref, () => setOpen(false));
   const initials =
@@ -184,6 +245,11 @@ function UserMenu() {
               <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-violet-500 to-cyan-500 text-white"><Lock className="size-4" /></span>
               Change password
             </button>
+            <button role="menuitem" className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-violet-50" onClick={() => (setSq(true), setOpen(false))}>
+              <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white"><ShieldQuestion className="size-4" /></span>
+              <span className="flex-1 text-left">Security question</span>
+              {!user?.hasSecurityQuestion && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Not set</span>}
+            </button>
             <button role="menuitem" className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-red-700 hover:bg-red-50" onClick={logout}>
               <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-orange-500 to-pink-600 text-white"><LogOut className="size-4" /></span>
               Sign out
@@ -192,6 +258,7 @@ function UserMenu() {
         </div>
       )}
       {pw && <ChangePassword onClose={() => setPw(false)} />}
+      {sq && <SecurityQuestion onClose={() => setSq(false)} />}
     </div>
   );
 }
@@ -206,23 +273,23 @@ export function Layout({ children }: { children: ReactNode }) {
   // Organisation under the system name, from Settings → System Configuration (e.g. "CWE Shillong").
   const [officeLine, setOfficeLine] = useState('');
   useEffect(() => {
-    api<{ organisation: string }>('/public-info')
-      .then((c) => setOfficeLine(c.organisation ?? ''))
+    api<{ organisation: string; theme?: string; themeMotion?: boolean }>('/public-info')
+      .then((c) => (setOfficeLine(c.organisation ?? ''), applyTheme(c.theme, c.themeMotion)))
       .catch(() => {});
   }, [pathname]);
   useEffect(() => setNavOpen(false), [pathname]);
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="no-print sticky top-0 z-30 flex h-[76px] items-center gap-3 overflow-visible bg-[linear-gradient(110deg,#3b0617_0%,#6b0d2e_35%,#7a1040_60%,#4c1d5e_100%)] px-3 text-white shadow-lg shadow-brand-900/30 sm:px-5">
+    <div className="app-shell min-h-screen bg-slate-50">
+      <header className="app-header no-print sticky top-0 z-30 flex h-[88px] items-center gap-3 overflow-visible bg-[linear-gradient(110deg,#3b0617_0%,#6b0d2e_35%,#7a1040_60%,#4c1d5e_100%)] px-3 text-white shadow-lg shadow-brand-900/30 sm:px-5">
         {/* Soft colour glows behind the bar */}
-        <span aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+        <span aria-hidden className="app-glow pointer-events-none absolute inset-0 overflow-hidden">
           <span className="absolute -top-16 left-24 size-48 rounded-full bg-pink-500/25 blur-3xl" />
           <span className="absolute -top-20 left-1/2 size-56 rounded-full bg-violet-500/20 blur-3xl" />
           <span className="absolute -top-16 right-40 size-48 rounded-full bg-amber-400/15 blur-3xl" />
         </span>
         {/* Rainbow accent line */}
-        <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-[linear-gradient(90deg,#f59e0b,#ec4899,#8b5cf6,#06b6d4,#10b981)]" />
+        <span aria-hidden className="app-line pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-[linear-gradient(90deg,#f59e0b,#ec4899,#8b5cf6,#06b6d4,#10b981)]" />
 
         <button className="relative rounded-lg p-1.5 hover:bg-white/10 lg:hidden" aria-label="Open menu" onClick={() => setNavOpen(true)}>
           <Menu className="size-6" />
@@ -232,13 +299,13 @@ export function Layout({ children }: { children: ReactNode }) {
             <House className="size-7" strokeWidth={2.4} />
           </span>
           <span className="flex flex-col leading-none">
-            <span className="bg-[linear-gradient(90deg,#fff,#fde68a,#fbcfe8)] bg-clip-text text-[28px] font-extrabold tracking-wider text-transparent sm:text-[30px]">AWAS</span>
+            <span className="app-logo-text bg-[linear-gradient(90deg,#fff,#fde68a,#fbcfe8)] bg-clip-text text-[28px] font-extrabold tracking-wider text-transparent sm:text-[30px]">AWAS</span>
             <span className="mt-1 hidden text-[9px] font-semibold tracking-[0.25em] text-white/60 uppercase sm:block">Accommodation</span>
           </span>
         </Link>
         <span className="relative mx-2 hidden h-10 w-px bg-gradient-to-b from-transparent via-white/50 to-transparent md:block" />
         <span className="relative hidden min-w-0 flex-col gap-1 leading-tight md:flex">
-          <span className="truncate text-lg font-semibold tracking-wide xl:text-[21px]">Govt Married Accommodation Management System</span>
+          <span className="line-clamp-2 text-[15px] leading-tight font-bold tracking-wide uppercase lg:text-base xl:line-clamp-1 xl:text-[22px] xl:tracking-wider 2xl:text-[25px]" title="Govt Married Accommodation Management System">Govt Married Accommodation Management System</span>
           {officeLine && (
             <span className="inline-flex w-fit max-w-full items-center gap-1.5 truncate rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-white/90 ring-1 ring-white/20 backdrop-blur xl:text-[13px]">
               <MapPin className="size-3.5 shrink-0 text-amber-300" />
@@ -268,7 +335,7 @@ export function Layout({ children }: { children: ReactNode }) {
         {navOpen && <div className="no-print fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setNavOpen(false)} />}
         <aside
           className={cx(
-            'no-print fixed inset-y-0 left-0 z-40 w-72 shrink-0 overflow-y-auto border-r border-white/60 bg-[linear-gradient(180deg,#fff7fa_0%,#fbf1ff_45%,#eef6ff_100%)] pt-2 pb-6 shadow-[4px_0_24px_-12px_rgba(111,15,47,0.25)] transition-transform lg:sticky lg:top-[76px] lg:z-10 lg:h-[calc(100vh-76px)] lg:translate-x-0',
+            'app-sidebar no-print fixed inset-y-0 left-0 z-40 w-72 shrink-0 overflow-y-auto border-r border-white/60 bg-[linear-gradient(180deg,#fff7fa_0%,#fbf1ff_45%,#eef6ff_100%)] pt-2 pb-6 shadow-[4px_0_24px_-12px_rgba(111,15,47,0.25)] transition-transform lg:sticky lg:top-[88px] lg:z-10 lg:h-[calc(100vh-88px)] lg:translate-x-0',
             navOpen ? 'translate-x-0' : '-translate-x-full',
           )}
         >

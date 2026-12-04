@@ -36,8 +36,8 @@ function Panel({ icon: Icon, title, action, children }: { icon: typeof House; ti
 const QUICK = [
   { to: '/new-application', label: 'New Application', icon: FilePlus2 },
   { to: '/vacation-report', label: 'Vacation Report', icon: CalendarPlus },
-  { to: '/proceedings', label: 'Proceedings', icon: ScrollText },
   { to: '/quarter-allotment', label: 'Quarter Allotment', icon: Wrench },
+  { to: '/proceedings', label: 'Proceedings', icon: ScrollText },
   { to: '/allotment-orders', label: 'Allotment Orders', icon: FileText },
   { to: '/reports', label: 'Reports & Returns', icon: FileBarChart2 },
 ];

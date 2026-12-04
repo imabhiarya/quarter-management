@@ -275,7 +275,7 @@ export function Pagination({ page, pageSize, total, onPage, noun = 'entries' }: 
 export type TableColumn<T> = { key: string; label: ReactNode; render: (r: T, i: number) => ReactNode; className?: string };
 
 export function DataTable<T extends { id: number }>({
-  columns, rows, loading, offset = 0, selectedId, onSelect, actions, emptyText = 'No records found.',
+  columns, rows, loading, offset = 0, selectedId, onSelect, actions, emptyText = 'No records found.', checked, onCheck,
 }: {
   columns: TableColumn<T>[];
   rows: T[];
@@ -285,12 +285,32 @@ export function DataTable<T extends { id: number }>({
   onSelect?: (r: T) => void;
   actions?: (r: T) => ReactNode;
   emptyText?: string;
+  /** Tick boxes for choosing several rows (e.g. to delete them together). */
+  checked?: Set<number>;
+  onCheck?: (ids: number[], on: boolean) => void;
 }) {
+  const ticks = !!(checked && onCheck);
+  const allTicked = ticks && rows.length > 0 && rows.every((r) => checked!.has(r.id));
+  const someTicked = ticks && rows.some((r) => checked!.has(r.id));
+  const span = columns.length + 2 + (ticks ? 1 : 0);
   return (
     <div className="overflow-x-auto">
       <table className="data-table">
         <thead>
           <tr>
+            {ticks && (
+              <th className="no-print w-10 text-center">
+                <input
+                  type="checkbox"
+                  aria-label="Select all on this page"
+                  title="Select all on this page"
+                  className="size-4 cursor-pointer accent-brand-700 align-middle"
+                  checked={allTicked}
+                  ref={(el) => { if (el) el.indeterminate = someTicked && !allTicked; }}
+                  onChange={(e) => onCheck!(rows.map((r) => r.id), e.target.checked)}
+                />
+              </th>
+            )}
             <th className="w-14 text-center">S.No.</th>
             {columns.map((c) => (
               <th key={c.key} className={c.className}>{c.label}</th>
@@ -302,16 +322,27 @@ export function DataTable<T extends { id: number }>({
           {loading && !rows.length
             ? Array.from({ length: 5 }, (_, i) => (
                 <tr key={i}>
-                  <td colSpan={columns.length + 2}><div className="h-5 animate-pulse rounded bg-slate-100" /></td>
+                  <td colSpan={span}><div className="h-5 animate-pulse rounded bg-slate-100" /></td>
                 </tr>
               ))
             : rows.map((r, i) => (
                 <tr
                   key={r.id}
                   onClick={() => onSelect?.(r)}
-                  className={cx(onSelect && 'cursor-pointer', selectedId === r.id && 'selected', loading && 'opacity-60')}
+                  className={cx(onSelect && 'cursor-pointer', (selectedId === r.id || checked?.has(r.id)) && 'selected', loading && 'opacity-60')}
                   aria-selected={selectedId === r.id}
                 >
+                  {ticks && (
+                    <td className="no-print text-center" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select row ${offset + i + 1}`}
+                        className="size-4 cursor-pointer accent-brand-700 align-middle"
+                        checked={checked!.has(r.id)}
+                        onChange={(e) => onCheck!([r.id], e.target.checked)}
+                      />
+                    </td>
+                  )}
                   <td className="text-center font-medium">{offset + i + 1}</td>
                   {columns.map((c) => (
                     <td key={c.key} className={c.className}>{c.render(r, i)}</td>
@@ -325,7 +356,7 @@ export function DataTable<T extends { id: number }>({
               ))}
           {!loading && !rows.length && (
             <tr>
-              <td colSpan={columns.length + 2} className="py-10 text-center text-slate-500">
+              <td colSpan={span} className="py-10 text-center text-slate-500">
                 <Inbox className="mx-auto mb-2 size-8 opacity-50" />
                 {emptyText}
               </td>

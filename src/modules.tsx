@@ -1,13 +1,16 @@
+import { PayInfo, payText } from './components/PayInfo';
+import { BulkInformModal, InformModal } from './components/Inform';
+import { AUDIT_STATUSES, AuditPrintModal, AuditReplyModal, daysToReply, printAuditList, printAuditReply } from './components/Audit';
 import {
   House, CalendarDays, Users, ListOrdered, KeyRound, ScrollText, FileText, RefreshCcw,
-  Ban, Printer, Download, Files, DoorOpen, CalendarClock, AlertTriangle, Upload, ArrowUpDown, BadgeCheck, ClipboardCheck, CheckCircle2, XCircle, RotateCcw, Paperclip, History,
+  Ban, Printer, Download, Files, MessageSquareReply, Mail, DoorOpen, CalendarClock, AlertTriangle, Upload, ArrowUpDown, BadgeCheck, ClipboardCheck, CheckCircle2, XCircle, RotateCcw, Paperclip, History,
 } from 'lucide-react';
 import { PastBoardModal } from './components/PastBoard';
 import { VacancyMatrix } from './components/VacancyMatrix';
 import { ApplicationLocationSummary, LocationSummary } from './components/LocationSummary';
 import { PriorityChip, PriorityPanel } from './components/PriorityControls';
 import { api, downloadUpload, type Row } from './lib/api';
-import { currentMonth, currentYear, fmtDateTime, isoDate, MONTH_OPTIONS, yearOptions } from './lib/format';
+import { currentMonth, currentYear, fmtDate, fmtDateTime, isoDate, MONTH_OPTIONS, yearOptions } from './lib/format';
 import { CrudPage, type ModuleConfig, type FilterDef, type ActionDef, type ColumnDef } from './components/CrudPage';
 import { FileLink, type FieldDef } from './components/Form';
 import { Badge, Button } from './components/ui';
@@ -19,7 +22,7 @@ import { signatoryFields } from './signatoryFields';
 import { ApplicationLink } from './components/ApplicationViewer';
 import { QuarterLink, QuarterText } from './components/QuarterViewer';
 import { getScrutinyMode } from './lib/scrutinyMode';
-import { StatusModal, ReorderModal, ScrutinyModal, ScrutinyModeBar, DocumentsModal, BulkOrderModal, PrintOrderModal, OccupationModal, PrintProceedingsModal } from './components/Workflow';
+import { StatusModal, ReorderModal, ScrutinyModal, ScrutinyModeBar, DocumentsModal, BulkOrderModal, PrintOrderModal, OccupationModal, PrintProceedingsModal, ReturnAllotmentModal } from './components/Workflow';
 
 const WAITING = 'Eligible,Recommended';
 export const APP_STATUSES = ['Pending', 'Scrutiny', 'Eligible', 'Recommended', 'Allotted', 'Rejected', 'Withdrawn'];
@@ -124,6 +127,7 @@ export const quarterRegister: ModuleConfig = {
     sample: { quarterNo: 'QTR-501', category: 'Type II', accnPool: 'Defence Pool', station: 'Station A', subDivision: 'SD-I', location: 'Station Colony', status: 'Vacant', block: 'Block A', plinthArea: '60' },
   },
   filters: [
+    { name: 'quarterSearch', label: 'Quarter No. / Occupant', type: 'text', param: 'search_quarterNo,occupant,occupantServiceNo', placeholder: 'e.g. QTR-101 or 101, name, service no.' },
     station,
     subDivision,
     location,
@@ -189,7 +193,8 @@ export const vacationReport: ModuleConfig = {
   stats: 'quarters',
   add: { label: 'Add Entry' },
   filters: [
-    { name: 'month', label: 'Month / Year', type: 'month', param: 'prefix_vacationDate', required: true, default: currentMonth },
+    { name: 'quarterSearch', label: 'Quarter No. / Occupant', type: 'text', param: 'search_quarterNo,prevOccupant,serviceNo', placeholder: 'e.g. QTR-101 or 101 (all months)' },
+    { name: 'month', label: 'Month / Year', type: 'month', param: 'prefix_vacationDate', required: true, default: currentMonth, overriddenBy: 'quarterSearch' },
     station,
     subDivision,
     location,
@@ -250,6 +255,8 @@ export const applicantRegister: ModuleConfig = {
   singular: 'application',
   add: { label: 'New Application', to: '/new-application' },
   editTo: (r) => `/new-application?id=${r.id}`,
+  bulkDelete: true,
+  deleteNote: <>If an application has been <b>allotted</b> a quarter, its <b>allotment order is deleted too</b> and the quarter becomes <b>Vacant</b> in the Quarter Register.</>,
   topPanel: (ctx) => <ApplicationLocationSummary ctx={ctx} />,
   filters: [
     station,
@@ -265,7 +272,7 @@ export const applicantRegister: ModuleConfig = {
         { value: 'Eligible,Recommended', label: 'Accepted – awaiting allotment' },
       ],
     },
-    { name: 'q', label: 'Search', type: 'text', placeholder: 'Name / Service No.' },
+    { name: 'q', label: 'Search', type: 'text', placeholder: 'Name / Service No. / Quarter No.' },
   ],
   columns: [
     { key: 'applicationNo', label: 'Application No.', className: 'whitespace-nowrap', render: (r) => <ApplicationLink no={r.applicationNo} /> },
@@ -274,7 +281,7 @@ export const applicantRegister: ModuleConfig = {
     { key: 'rank', label: 'Rank' },
     { key: 'name', label: 'Name' },
     { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
-    { key: 'payLevel', label: 'Pay Level' },
+    { key: 'payLevel', label: 'Pay Level / Grade Pay / Basic Pay', text: payText, render: (r) => <PayInfo row={r} /> },
     { key: 'categoryRequested', label: 'Category Requested' },
     { key: 'locationRequested', label: 'Location', text: (r) => r.locationRequested || '—' },
     { key: 'applicationType', label: 'Type' },
@@ -291,10 +298,13 @@ export const applicantRegister: ModuleConfig = {
       run: (ctx, r) => printApplication(r!, Array.isArray(r!.documents) ? r!.documents : [], r!.applicationNo, r!.applicationDate).catch(ctx.toast.error),
     },
     { label: 'Documents', icon: Paperclip, run: (ctx, r) => ctx.open((close) => <DocumentsModal row={r!} onClose={close} />) },
+    { label: 'Inform Applicant', icon: Mail, show: (r) => r.status !== 'Withdrawn', run: (ctx, r) => ctx.open((close) => <InformModal app={r!} onClose={close} />) },
   ],
   toolbar: [
     { label: 'Print Application', icon: Printer, needsRow: true, run: (ctx, r) => printApplication(r!, Array.isArray(r!.documents) ? r!.documents : [], r!.applicationNo, r!.applicationDate).catch(ctx.toast.error) },
-    updateStatus('applications', ['Pending', 'Scrutiny', 'Withdrawn'])],
+    updateStatus('applications', ['Pending', 'Scrutiny', 'Withdrawn']),
+    { label: 'Inform Applicants (Bulk)', icon: Mail, write: true, run: (ctx) => ctx.open((close) => <BulkInformModal onClose={close} onDone={ctx.reload} />) },
+  ],
   deleteLabel: (r) => r.applicationNo,
 };
 
@@ -313,7 +323,7 @@ const docStatus = (r: Row) => {
 export function decisionBasis(r: Row): string {
   if (!r.scrutinyRule) return r.rejectionReason ?? '';
   const verb = r.status === 'Rejected' ? `Rejected${r.rejectionReason ? ` (${r.rejectionReason})` : ''} against` : 'Accepted under';
-  return `${verb} ${r.scrutinyRule}${r.scrutinyPolicy ? ` — ${r.scrutinyPolicy}` : ''}`;
+  return `${verb} ${r.scrutinyRuleShort || r.scrutinyRule}${r.scrutinyPolicy ? ` — ${r.scrutinyPolicy}` : ''}`;
 }
 
 export const policies: ModuleConfig = {
@@ -437,9 +447,10 @@ export const applicationScrutiny: ModuleConfig = {
     { key: 'applicationNo', label: 'Application No.', className: 'whitespace-nowrap', render: (r) => <ApplicationLink no={r.applicationNo} /> },
     { key: 'applicationDate', label: 'Application Date', date: true },
     { key: 'serviceNo', label: 'Service No.' },
-    { key: 'name', label: 'Rank & Name', text: rankName },
+    { key: 'rank', label: 'Rank', text: (r) => r.rank || '—' },
+    { key: 'name', label: 'Name' },
     { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
-    { key: 'payLevel', label: 'Pay Level' },
+    { key: 'payLevel', label: 'Pay Level / Grade Pay / Basic Pay', text: payText, render: (r) => <PayInfo row={r} /> },
     { key: 'locationRequested', label: 'Location Applied For', text: (r) => r.locationRequested || '—' },
     {
       key: 'categoryRequested',
@@ -461,7 +472,7 @@ export const applicationScrutiny: ModuleConfig = {
     {
       key: 'scrutinyRule',
       label: 'Decision Basis',
-      text: (r) => (r.autoCheck && getScrutinyMode() === 'auto' ? `Auto check: ${r.autoCheck.decision === 'Eligible' ? 'Accept' : `Reject – ${r.autoCheck.reason}`}${r.autoCheck.rule ? ` (${r.autoCheck.rule})` : ''}` : decisionBasis(r) || '—'),
+      text: (r) => (r.autoCheck && getScrutinyMode() === 'auto' ? `Auto check: ${r.autoCheck.decision === 'Eligible' ? 'Accept' : `Reject – ${r.autoCheck.reason}`}${r.autoCheck.rule ? ` (${r.autoCheck.ruleShort || r.autoCheck.rule}${r.autoCheck.policy ? `, ${r.autoCheck.policy}` : ''})` : ''}` : decisionBasis(r) || '—'),
       render: (r) => {
         if (r.autoCheck && getScrutinyMode() === 'auto')
           return (
@@ -469,7 +480,11 @@ export const applicationScrutiny: ModuleConfig = {
               <span className={r.autoCheck.decision === 'Eligible' ? 'font-semibold text-green-800' : 'font-semibold text-red-700'}>
                 Auto check: {r.autoCheck.decision === 'Eligible' ? 'Accept' : `Reject – ${r.autoCheck.reason}`}
               </span>
-              {r.autoCheck.rule ? <span className="block text-xs text-slate-600">{r.autoCheck.decision === 'Eligible' ? 'Under' : 'Against'} {r.autoCheck.rule.slice(0, 90)}{r.autoCheck.rule.length > 90 ? '…' : ''}</span> : !r.autoCheck.policy && <span className="block text-xs text-amber-700">No policy uploaded</span>}
+              {r.autoCheck.rule ? (
+                <span className="block text-xs text-slate-600" title={r.autoCheck.rule}>
+                  {r.autoCheck.decision === 'Eligible' ? 'Under' : 'Against'} <b>{r.autoCheck.ruleShort || r.autoCheck.rule}</b>{r.autoCheck.policy ? `, ${r.autoCheck.policy}` : ''}
+                </span>
+              ) : !r.autoCheck.policy && <span className="block text-xs text-amber-700">No policy uploaded</span>}
             </span>
           );
         if (!r.scrutinyRule && !r.rejectionReason)
@@ -479,7 +494,7 @@ export const applicationScrutiny: ModuleConfig = {
             {r.status === 'Rejected' && r.rejectionReason && <span className="block font-semibold text-red-700">{r.rejectionReason}</span>}
             {r.scrutinyRule && (
               <span className="block">
-                <span className={r.status === 'Rejected' ? 'text-red-700' : 'text-green-800'}>{r.status === 'Rejected' ? 'Against' : 'Under'}</span> {r.scrutinyRule}
+                <span className={r.status === 'Rejected' ? 'text-red-700' : 'text-green-800'}>{r.status === 'Rejected' ? 'Against' : 'Under'}</span> <span title={r.scrutinyRule}>{r.scrutinyRuleShort || r.scrutinyRule}</span>
               </span>
             )}
             {r.scrutinyPolicy && <span className="block text-xs text-slate-500">{r.scrutinyPolicy}{r.scrutinyMode ? ` · ${r.scrutinyMode}` : ''}</span>}
@@ -496,6 +511,8 @@ export const applicationScrutiny: ModuleConfig = {
       label: 'Documents', icon: Paperclip, labelled: true,
       run: (ctx, r) => ctx.open((close) => <DocumentsModal row={r!} onClose={close} />),
     },
+    { label: 'Inform Applicant', icon: Mail, run: (ctx, r) => ctx.open((close) => <InformModal app={r!} onClose={close} />) },
+
     {
       label: 'Accept', icon: CheckCircle2, tone: 'brand', write: true, labelled: true,
       show: (r) => ['Pending', 'Scrutiny', 'Rejected'].includes(r.status),
@@ -563,7 +580,8 @@ export const waitingList: ModuleConfig = {
     { key: 'name', label: 'Name' },
     { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
     { key: 'trade', label: 'Trade' },
-    { key: 'payLevel', label: 'Pay Level' },
+    { key: 'payLevel', label: 'Pay Level / Grade Pay / Basic Pay', text: payText, render: (r) => <PayInfo row={r} /> },
+    { key: 'dateOfEnrolment', label: 'Date of Enrolment', date: true },
     { key: 'categoryRequested', label: 'Category Requested' },
     { key: 'applicationType', label: 'Application Type', text: (r) => (r.applicationType === 'Fresh' ? 'Fresh' : 'Change') },
     { key: 'waitingDays', label: 'Waiting Days', className: 'text-center' },
@@ -573,7 +591,9 @@ export const waitingList: ModuleConfig = {
   ],
   fields: [],
   viewFields: applicationView,
+  rowActions: [{ label: 'Inform (SMS / WhatsApp / Email)', icon: Mail, labelled: true, run: (ctx, r) => ctx.open((close) => <InformModal app={r!} kind="waiting" onClose={close} />) }],
   toolbar: [
+    { label: 'Inform Waiting List (Bulk)', icon: Mail, write: true, run: (ctx) => ctx.open((close) => <BulkInformModal initialGroup="waiting" onClose={close} onDone={ctx.reload} />) },
     { label: 'Reorder', icon: ArrowUpDown, write: true, run: (ctx) => ctx.open((close) => <ReorderModal onClose={close} onDone={() => (close(), ctx.reload())} />) },
   ],
   deleteLabel: (r) => r.applicationNo,
@@ -612,7 +632,7 @@ const allotmentView: FieldDef[] = [
   { name: 'allotteeName', label: 'Allottee' }, { name: 'rank', label: 'Rank' }, { name: 'serviceNo', label: 'Service No.' },
   { name: 'payLevel', label: 'Pay Level' }, { name: 'applicationNo', label: 'Application No.' }, { name: 'allotmentType', label: 'Allotment Type' },
   { name: 'fromDate', label: 'From Date', type: 'date' }, { name: 'toDate', label: 'To Date', type: 'date' }, { name: 'vacatedOn', label: 'Vacated On', type: 'date' },
-  { name: 'remarks', label: 'Remarks', type: 'textarea' },
+  { name: 'remarks', label: 'Remarks', type: 'textarea' }, { name: 'cancelReason', label: 'Reason for Cancellation / Return', type: 'textarea' },
 ];
 const bulkOrder = { label: 'Bulk Order (Office-wise)', icon: Files, run: (ctx: { open: (r: (close: () => void) => React.ReactNode) => void }) => ctx.open((close) => <BulkOrderModal onClose={close} />) };
 const printOrder: ActionDef = { label: 'Print Order', icon: Printer, needsRow: true, run: (ctx, r) => ctx.open((close) => <PrintOrderModal row={r!} onClose={close} />) };
@@ -746,9 +766,15 @@ export const quarterOccupation: ModuleConfig = {
     { label: 'Import BSO Report', icon: Upload, write: true, run: (ctx) => ctx.open((close) => <TakeoverImportModal onClose={close} onDone={() => (close(), ctx.reload())} />) },
   ],
   rowActions: [
+    { label: 'Inform Allottee', icon: Mail, show: (r) => ['Allotted', 'Cancelled'].includes(r.status) && !!r.applicationNo, run: (ctx, r) => ctx.open((close) => <InformModal applicationNo={r!.applicationNo} allotment={r!} onClose={close} />) },
     { label: 'Mark Occupied', icon: CheckCircle2, tone: 'brand', write: true, labelled: true, show: (r) => r.occState !== 'Occupied', run: occupationAction('occupied') },
     { label: 'Grant Deferment', icon: CalendarClock, write: true, labelled: true, show: (r) => ['Awaiting Take-over', 'Overdue', 'Deferment Granted'].includes(r.occState), run: occupationAction('defer') },
     { label: 'Not Taken Over', icon: AlertTriangle, tone: 'red', write: true, labelled: true, show: (r) => r.occState === 'Overdue', run: occupationAction('notTaken') },
+    {
+      label: 'Return Application', icon: RotateCcw, tone: 'red', write: true, labelled: true,
+      show: (r) => r.status === 'Allotted',
+      run: (ctx, r) => ctx.open((close) => <ReturnAllotmentModal row={r!} onClose={close} onDone={() => (close(), ctx.reload())} />),
+    },
     {
       label: 'Cancel Allotment (Rule 7 (1))', icon: Ban, tone: 'red', write: true, labelled: true,
       show: (r) => r.occState === 'Overdue' || r.occState === 'Not Taken Over',
@@ -781,9 +807,12 @@ export const allotmentOrders: ModuleConfig = {
   singular: 'allotment order',
   add: { label: 'Generate Order', to: '/quarter-allotment' },
   noEdit: true,
-  noDelete: true,
+  bulkDelete: true,
+  deleteLabel: (r) => `${r.orderNo} – ${r.quarterNo} – ${r.allotteeName}`,
+  deleteNote: <>For an order still in force, the quarter becomes <b>Vacant</b> again and the applicant goes back to the <b>waiting list</b> (Eligible). Proceedings that list the order are not changed.</>,
   filters: [
-    { ...yearFilter('allotmentDate'), overriddenBy: 'proceedingsNo' },
+    { name: 'search', label: 'Quarter No. / Name / Order No.', type: 'text', param: 'search_quarterNo,allotteeName,serviceNo,orderNo', placeholder: 'e.g. QTR-101 or 101 (all years)' },
+    { ...yearFilter('allotmentDate'), overriddenBy: ['proceedingsNo', 'search'] },
     { name: 'proceedingsNo', label: 'Proceedings No.', optionsFrom: '/proceedings-list', param: 'has_proceedingsNo', allLabel: 'All Proceedings' },
     { name: 'officeName', label: 'Office', optionsFrom: '/offices', allLabel: 'All Offices' },
     station,
@@ -803,12 +832,23 @@ export const allotmentOrders: ModuleConfig = {
   fields: allotmentFields,
   viewFields: allotmentView,
   defaults: () => ({ allotmentDate: isoDate(), fromDate: isoDate(), allotmentType: 'Fresh' }),
-  toolbar: [printOrder, bulkOrder],
+  toolbar: [
+    printOrder,
+    bulkOrder,
+    { label: 'Inform Allottees (Bulk)', icon: Mail, write: true, run: (ctx) => ctx.open((close) => <BulkInformModal initialGroup="allotted" onClose={close} onDone={ctx.reload} />) },
+  ],
   viewFooter: (ctx, r, close) => (
     <Button icon={Printer} onClick={() => (close(), ctx.open((c2) => <PrintOrderModal row={r} onClose={c2} />))}>Print Order</Button>
   ),
-  rowActions: [{ label: 'Print Order', icon: Printer, run: (ctx, r) => ctx.open((close) => <PrintOrderModal row={r!} onClose={close} />) }],
+  rowActions: [
+    { label: 'Print Order', icon: Printer, run: (ctx, r) => ctx.open((close) => <PrintOrderModal row={r!} onClose={close} />) },
+    { label: 'Inform Allottee', icon: Mail, show: (r) => ['Allotted', 'Cancelled'].includes(r.status) && !!r.applicationNo, run: (ctx, r) => ctx.open((close) => <InformModal applicationNo={r!.applicationNo} allotment={r!} onClose={close} />) },
+  ],
 };
+
+/** "GMAA/APP/2026/0031 · FGM (SK) MOHAN KUMAR (MES 00001) · Type II · GE SHILLONG" (+ reason if rejected). */
+const applicationPickLabel = (r: Row) =>
+  `${r.applicationNo} · ${r.rank && r.rank !== 'Civilian' ? `${r.rank} ` : ''}${r.name} (${r.serviceNo}) · ${r.categoryRequested || '—'}${r.officeName ? ` · ${r.officeName}` : ''}${r.rejectionReason ? ` · Rejected: ${r.rejectionReason}` : ''}`;
 
 const allotmentLabel = (r: Row) => `${r.orderNo} · ${r.quarterNo} (${r.category}${r.location ? `, ${r.location}` : ''}) · ${r.rank && r.rank !== 'Civilian' ? `${r.rank} ` : ''}${r.allotteeName} (${r.serviceNo})`;
 
@@ -839,6 +879,12 @@ export const proceedings: ModuleConfig = {
     { key: 'document', label: 'Signed PDF', text: (r) => r.document?.fileName ?? '—', render: (r) => <FileLink file={r.document} /> },
     { key: 'members', label: 'Members', text: (r) => (Array.isArray(r.members) ? r.members.join(', ') : '—') || '—' },
     {
+      key: 'considered',
+      label: 'Waiting / Rejected',
+      className: 'text-center whitespace-nowrap',
+      text: (r) => `${Array.isArray(r.waitingList) && r.waitingList.length ? r.waitingList.length : 'All'} / ${Array.isArray(r.rejections) ? r.rejections.length : 0}`,
+    },
+    {
       key: 'allotments',
       label: 'Allotments',
       text: (r) => (Array.isArray(r.allotments) && r.allotments.length ? r.allotments.map((a: Row) => `${a.quarterNo} – ${a.allotteeName}`).join('; ') : '—'),
@@ -867,17 +913,51 @@ export const proceedings: ModuleConfig = {
     { name: 'members', label: 'Members', type: 'list', span: 2, required: true, addLabel: 'Add Member', placeholder: 'Rank and name of member' },
     {
       name: 'allotments',
-      label: 'Allotments Considered',
+      label: "Allotted – Allotments Considered (Appendix 'A')",
       type: 'picker',
       span: 2,
       placeholder: 'Search by order no., quarter, name or service no. and select',
       lookup: {
         collection: 'allotments',
-        query: { sort: 'allotmentDate', dir: 'desc' },
+        // Only orders in force: a cancelled / returned order is not an allotment (its applicant is back on the waiting list).
+        query: { status: 'Allotted', sort: 'allotmentDate', dir: 'desc' },
         value: 'orderNo',
         label: allotmentLabel,
         snapshot: (r) => ({ orderNo: r.orderNo, allotmentDate: r.allotmentDate, quarterNo: r.quarterNo, category: r.category, rank: r.rank, allotteeName: r.allotteeName, serviceNo: r.serviceNo }),
         itemNote: { key: 'boardRemarks', placeholder: 'Remarks by the Board for this allotment' },
+      },
+    },
+    {
+      name: 'waitingList',
+      label: "Waiting List – Applicants Considered (Appendix 'B')",
+      type: 'picker',
+      span: 2,
+      placeholder: 'Search waiting-list applicants by name, service no. or application no. and select',
+      hint: "Leave empty to print the whole current waiting list in Appendix 'B'.",
+      lookup: {
+        collection: 'applications',
+        query: { in_status: 'Eligible,Recommended', priorityFirst: '1', sort: 'waitingOrder', dir: 'asc' },
+        value: 'applicationNo',
+        label: applicationPickLabel,
+        snapshot: (r) => ({ applicationNo: r.applicationNo, rank: r.rank, name: r.name, serviceNo: r.serviceNo, categoryRequested: r.categoryRequested, officeName: r.officeName }),
+        itemNote: { key: 'boardRemarks', placeholder: 'Remarks by the Board' },
+        selectAll: true,
+      },
+    },
+    {
+      name: 'rejections',
+      label: "Rejected – Applications Considered (Appendix 'C')",
+      type: 'picker',
+      span: 2,
+      placeholder: 'Search rejected applications by name, service no. or application no. and select',
+      lookup: {
+        collection: 'applications',
+        query: { status: 'Rejected', sort: 'scrutinyDate', dir: 'desc' },
+        value: 'applicationNo',
+        label: applicationPickLabel,
+        snapshot: (r) => ({ applicationNo: r.applicationNo, rank: r.rank, name: r.name, serviceNo: r.serviceNo, categoryRequested: r.categoryRequested, officeName: r.officeName, rejectionReason: r.rejectionReason }),
+        itemNote: { key: 'boardRemarks', placeholder: 'Remarks by the Board' },
+        selectAll: true,
       },
     },
     { name: 'document', label: 'Signed Board Proceedings (PDF / scan)', type: 'file', span: 2, hint: 'Upload the signed copy after the board, to keep it on record (up to 20 MB).' },
@@ -915,8 +995,8 @@ export const retention: ModuleConfig = {
     { ...yearFilter('fromDate'), overriddenBy: 'search' },
     station,
     {
-      name: 'search', label: 'Service No. / Name', type: 'text', param: 'search_serviceNo,name',
-      placeholder: 'Enter service no. or name (searches all years)',
+      name: 'search', label: 'Quarter No. / Service No. / Name', type: 'text', param: 'search_quarterNo,serviceNo,name',
+      placeholder: 'e.g. QTR-101 or 101, service no. or name (all years)',
     },
   ],
   columns: [
@@ -924,6 +1004,17 @@ export const retention: ModuleConfig = {
     { key: 'quarterNo', label: 'Quarter No.', render: (r) => <QuarterLink no={r.quarterNo} /> },
     { key: 'caseType', label: 'Case Type' },
     { key: 'reason', label: 'Grounds', text: (r) => r.reason || '—' },
+    {
+      key: 'policyRuleShort', label: 'Authority / Rule',
+      text: (r) => (r.policyTitle ? `${r.policyRuleShort ? `${r.policyRuleShort}, ` : ''}${r.policyTitle}` : '—'),
+      render: (r) =>
+        r.policyTitle ? (
+          <span className="block max-w-64 text-sm" title={Array.isArray(r.policyBasis?.rules) ? r.policyBasis.rules.join('\n\n') : undefined}>
+            {r.policyRuleShort ? <b>{r.policyRuleShort}</b> : null}
+            <span className="block text-xs text-slate-500">{r.policyTitle}</span>
+          </span>
+        ) : <span className="text-slate-400">—</span>,
+    },
     {
       key: 'documents', label: 'Documents', className: 'text-center',
       text: (r) => String(Array.isArray(r.documents) ? r.documents.length : 0),
@@ -945,6 +1036,7 @@ export const retention: ModuleConfig = {
     { name: 'fromDate', label: 'From Date', type: 'date', required: true },
     { name: 'toDate', label: 'To Date', type: 'date', required: true },
     { name: 'reason', label: 'Grounds', type: 'select', options: 'retentionGrounds', required: true, span: 2 },
+    { name: 'policyBasis', label: 'Authority / Rule applied', type: 'policyBasis', span: 2, hint: 'The policy (e.g. SRO 308) and the rule / para under which the retention or extension is granted. Printed on the order.' },
     { name: 'remarks', label: 'Remarks', type: 'textarea', span: 2, maxWords: 10000, rows: 10, placeholder: 'Detailed remarks / justification (up to 10,000 words)' },
     { name: 'documents', label: 'Supporting Documents', type: 'documents', span: 2, addLabel: 'Add Document' },
   ],
@@ -967,7 +1059,133 @@ export const retention: ModuleConfig = {
   deleteLabel: (r) => `${r.caseType} case of ${r.name}`,
 };
 
+/** Audit observations, RTI applications, FS, CP GRAM grievances and other references – with para-wise replies. */
+export const audits: ModuleConfig = {
+  key: 'audit',
+  collection: 'audits',
+  title: 'Audit, RTI & Grievances',
+  subtitle: 'Audit / FS observations, RTI applications, CP GRAM grievances and other references, with para-wise replies',
+  icon: ClipboardCheck,
+  singular: 'case',
+  add: { label: 'Add Case' },
+  tabs: [
+    { label: 'Pending Reply', query: { in_status: 'Pending,Under Process' } },
+    { label: 'Replied', query: { status: 'Replied' } },
+    { label: 'Closed', query: { status: 'Closed' } },
+    { label: 'All', query: {} },
+  ],
+  filters: [
+    { name: 'refType', label: 'Type', options: 'auditTypes', allLabel: 'All Types' },
+    { name: 'source', label: 'Internal / External', options: ['Internal', 'External'], allLabel: 'Internal & External' },
+    { ...yearFilter('receivedDate', false), overriddenBy: 'search' },
+    { name: 'search', label: 'Search', type: 'text', param: 'search_auditNo,referenceNo,subject,receivedFrom,applicantName,points', placeholder: 'Ref. no., subject, from, applicant or para text (all years)' },
+  ],
+  columns: [
+    { key: 'auditNo', label: 'Our Ref.', className: 'whitespace-nowrap', opensRecord: true },
+    {
+      key: 'refType', label: 'Type',
+      text: (r) => `${r.refType} (${r.source})`,
+      render: (r) => (
+        <span className="whitespace-nowrap">
+          <span className="rounded-md bg-brand-100 px-2 py-0.5 text-xs font-bold text-brand-800">{r.refType}</span>
+          <span className={`ml-1 text-xs font-semibold ${r.source === 'External' ? 'text-violet-700' : 'text-sky-700'}`}>{r.source}</span>
+        </span>
+      ),
+    },
+    { key: 'receivedFrom', label: 'Received From / Their Ref.', text: (r) => `${r.receivedFrom}${r.referenceNo ? ` · ${r.referenceNo}` : ''}${r.referenceDate ? ` dt ${fmtDate(r.referenceDate)}` : ''}`, render: (r) => <span>{r.receivedFrom}{r.referenceNo && <span className="block text-xs text-slate-600">{r.referenceNo}{r.referenceDate ? ` dt ${fmtDate(r.referenceDate)}` : ''}</span>}</span> },
+    { key: 'subject', label: 'Subject', render: (r) => <span className="block max-w-80">{r.subject}{r.applicantName && <span className="block text-xs text-slate-600">{r.applicantName}</span>}</span> },
+    { key: 'receivedDate', label: 'Received On', date: true },
+    {
+      key: 'dueDate', label: 'Reply Due By',
+      text: (r) => (r.dueDate ? fmtDate(r.dueDate) : '—'),
+      render: (r) => {
+        if (!r.dueDate) return <span className="text-slate-400">—</span>;
+        const d = daysToReply(r);
+        return (
+          <span className="whitespace-nowrap">
+            {fmtDate(r.dueDate)}
+            {d !== null && <span className={`block text-xs font-semibold ${d < 0 ? 'text-red-700' : d <= 7 ? 'text-amber-700' : 'text-slate-500'}`}>{d < 0 ? `${-d} days overdue` : d === 0 ? 'due today' : `${d} days left`}</span>}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'points', label: 'Paras', className: 'text-center',
+      text: (r) => { const p = Array.isArray(r.points) ? r.points : []; return `${p.filter((x: Row) => x.reply).length}/${p.length} replied`; },
+      render: (r) => {
+        const p: Row[] = Array.isArray(r.points) ? r.points : [];
+        if (!p.length) return <span className="text-slate-400">—</span>;
+        const done = p.filter((x) => x.reply).length;
+        return <span className={`whitespace-nowrap text-sm font-semibold ${done === p.length ? 'text-green-700' : 'text-amber-700'}`}>{done}/{p.length} replied</span>;
+      },
+    },
+    { key: 'replyDate', label: 'Replied On', text: (r) => (r.replyDate ? `${fmtDate(r.replyDate)}${r.replyNo ? ` · ${r.replyNo}` : ''}` : '—'), render: (r) => (r.replyDate ? <span className="whitespace-nowrap">{fmtDate(r.replyDate)}{r.replyNo && <span className="block text-xs text-slate-600">{r.replyNo}</span>}</span> : <span className="text-slate-400">—</span>) },
+    { key: 'status', label: 'Status', badge: true },
+  ],
+  fields: [
+    { name: 'refType', label: 'Type', type: 'select', options: 'auditTypes', required: true },
+    { name: 'source', label: 'Internal / External', type: 'select', options: ['Internal', 'External'], required: true },
+    { name: 'receivedFrom', label: 'Received From', required: true, span: 2, placeholder: 'e.g. CDA Audit Party, CPIO / Appellate Authority, DPG (CP GRAM), Internal Audit Cell' },
+    { name: 'referenceNo', label: 'Their Ref. / Letter / Registration No.', placeholder: 'e.g. RTI No. 123/2026, Audit Para 4, PMOPG/E/2026/0001' },
+    { name: 'referenceDate', label: 'Their Ref. Date', type: 'date' },
+    { name: 'receivedDate', label: 'Date of Receipt', type: 'date', required: true },
+    { name: 'dueDate', label: 'Reply Due By', type: 'date', hint: 'RTI: 30 days from receipt. Shown in notifications a week before.' },
+    { name: 'applicantName', label: 'Applicant / Complainant (RTI, CP GRAM)', span: 2, placeholder: 'Name and address, if any' },
+    { name: 'subject', label: 'Subject', required: true, span: 2 },
+    { name: 'points', label: 'Paras / Points – Observation and Reply', type: 'paraReplies', span: 2, hint: 'Enter each audit para / RTI query / grievance point separately. Replies can be added now or later with the Reply button.' },
+    { name: 'documents', label: 'Documents Received (letter, audit report, RTI application …)', type: 'documents', span: 2, addLabel: 'Add Document' },
+    { name: 'status', label: 'Status', type: 'select', options: AUDIT_STATUSES, required: true },
+    { name: 'replyDate', label: 'Reply Date', type: 'date', hint: 'Needed for Replied / Closed.' },
+    { name: 'replyNo', label: 'Reply Letter No.' },
+    { name: 'repliedBy', label: 'Replied By', placeholder: 'Name & designation' },
+    { name: 'replyText', label: 'Covering Reply / Remarks', type: 'textarea', span: 2, rows: 4 },
+    { name: 'replyDocuments', label: 'Enclosures – documents sent with the reply', type: 'documents', span: 2, addLabel: 'Add Enclosure', hint: 'Listed under “Encl:-” at the foot of the printed reply.' },
+    { name: 'remarks', label: 'Internal Remarks', type: 'textarea', span: 2 },
+  ],
+  viewFields: [
+    { name: 'auditNo', label: 'Our Ref.' }, { name: 'refType', label: 'Type' }, { name: 'source', label: 'Internal / External' },
+    { name: 'receivedFrom', label: 'Received From' }, { name: 'referenceNo', label: 'Their Ref. No.' }, { name: 'referenceDate', label: 'Their Ref. Date', type: 'date' },
+    { name: 'receivedDate', label: 'Date of Receipt', type: 'date' }, { name: 'dueDate', label: 'Reply Due By', type: 'date' }, { name: 'status', label: 'Status' },
+    { name: 'applicantName', label: 'Applicant / Complainant', span: 2 }, { name: 'subject', label: 'Subject', span: 2 },
+    { name: 'points', label: 'Paras – Observation and Reply', type: 'paraReplies', span: 2 },
+    { name: 'documents', label: 'Documents Received', type: 'documents', span: 2 },
+    { name: 'replyNo', label: 'Reply Letter No.' }, { name: 'replyDate', label: 'Reply Date', type: 'date' }, { name: 'repliedBy', label: 'Replied By' },
+    { name: 'replyText', label: 'Covering Reply / Remarks', type: 'textarea', span: 2 },
+    { name: 'replyDocuments', label: 'Enclosures (sent with the reply)', type: 'documents', span: 2 },
+    { name: 'remarks', label: 'Internal Remarks', type: 'textarea', span: 2 },
+  ],
+  defaults: () => ({ receivedDate: isoDate(), status: 'Pending', source: 'External', points: [{ observation: '', reply: '' }] }),
+  // The page shows the full register; the printout is the observation / reply statement.
+  onPrint: async (ctx) => {
+    try {
+      const st = ctx.query.in_status ?? ctx.query.status ?? '';
+      const tab = st === 'Pending,Under Process' ? 'Pending reply' : st;
+      const parts = [tab, ctx.filters.refType, ctx.filters.source, ctx.filters.search ? `Search: ${ctx.filters.search}` : ctx.filters.year && `Year ${ctx.filters.year}`].filter(Boolean);
+      const rows = await ctx.fetchAll();
+      ctx.open((close) => <AuditPrintModal title={`Print statement (${rows.length} case${rows.length === 1 ? '' : 's'})`} onClose={close} onPrint={(o) => printAuditList(rows, parts.join(' · '), o)} />);
+    } catch (e) {
+      ctx.toast.error(e);
+    }
+  },
+  viewFooter: (ctx, r, close) => (
+    <>
+      <Button icon={Printer} onClick={() => (close(), ctx.open((c2) => <AuditPrintModal title={`Print reply – ${r.auditNo}`} onClose={c2} onPrint={(o) => printAuditReply(r, o)} />))}>Print Reply (Appendix)</Button>
+      <Button icon={MessageSquareReply} onClick={() => (close(), ctx.open((c2) => <AuditReplyModal row={r} onClose={c2} onDone={() => (c2(), ctx.reload())} />))}>Reply</Button>
+    </>
+  ),
+  rowActions: [
+    { label: 'Reply', icon: MessageSquareReply, tone: 'brand', write: true, labelled: true, show: (r) => r.status !== 'Closed', run: (ctx, r) => ctx.open((close) => <AuditReplyModal row={r!} onClose={close} onDone={() => (close(), ctx.reload())} />) },
+    { label: 'Print Reply (Appendix)', icon: Printer, run: (ctx, r) => ctx.open((close) => <AuditPrintModal title={`Print reply – ${r!.auditNo}`} onClose={close} onPrint={(o) => printAuditReply(r!, o)} />) },
+    {
+      label: 'Documents', icon: Paperclip,
+      show: (r) => (Array.isArray(r.documents) && r.documents.some((d: Row) => d.fileId)) || (Array.isArray(r.replyDocuments) && r.replyDocuments.some((d: Row) => d.fileId)),
+      run: (ctx, r) => ctx.open((close) => <DocumentsModal row={{ ...r!, applicationNo: `${r!.auditNo} – ${r!.refType}`, documents: [...(r!.documents ?? []), ...(r!.replyDocuments ?? []).map((d: Row) => ({ ...d, description: `Reply: ${d.description || 'document'}` }))] }} onClose={close} />),
+    },
+  ],
+  deleteLabel: (r) => `${r.auditNo} (${r.refType})`,
+};
+
 export const MODULES = [
   quarterRegister, vacationReport, applicantRegister, applicationScrutiny, waitingList, quarterAllotment, quarterOccupation,
-  proceedings, allotmentOrders, retention,
+  proceedings, allotmentOrders, retention, audits,
 ];

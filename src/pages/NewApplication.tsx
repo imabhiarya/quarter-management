@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
   FilePlus2, User, MapPin, Coins, House, BedDouble, Medal, Phone, NotebookPen, Paperclip, Info, Upload, Eye, Trash2, Plus,
-  Save, RotateCcw, ArrowLeft, Printer, Loader2, Mail, type LucideIcon,
+  Save, RotateCcw, ArrowLeft, Printer, Loader2, Mail, Users, type LucideIcon,
 } from 'lucide-react';
 import { api, openUpload, type Row } from '../lib/api';
 import { useAuth, useMasters, useToast } from '../lib/context';
-import { entitlementFor, fmtDate, isoDate } from '../lib/format';
+import { fmtDate, gradePayFor, isoDate } from '../lib/format';
+import { entitlementOf, RULE4_DEFAULT, type EntRow } from '../lib/entitlement';
 import { printApplication } from '../lib/printApplication';
 import { Button, IconButton, Label, Select, cx } from '../components/ui';
+import { InformModal } from '../components/Inform';
 
 type Doc = { description: string; mandatory: 'Yes' | 'No'; custom?: boolean; fileId?: string; fileName?: string };
 type Values = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -21,13 +23,43 @@ const DEFAULT_DOCS: Doc[] = [
 
 const EMPTY: Values = { applicationType: 'Fresh', exServiceman: 'No', applicationGround: 'Regular' };
 
+// Asked for on new applications; older applications saved before these fields existed can still be edited without them.
+const NEW_ONLY_REQUIRED: [string, string][] = [['dateOfBirth', 'Date of Birth'], ['gradePay', 'Grade Pay'], ['maritalStatus', 'Marital Status'], ['payingAuthority', 'Paying Authority']];
+
 const REQUIRED: [string, string][] = [
   ['serviceNo', 'Service No.'], ['rank', 'Rank'], ['trade', 'Trade'], ['name', 'Name'],
   ['officeName', 'Office Name'], ['subDivision', 'Sub Division'], ['dateOfJoiningStation', 'Date of Joining in Station'], ['dateOfEnrolment', 'Date of Enrolment'],
   ['payLevel', 'Pay Level'], ['payCell', 'Pay Cell'], ['basicPay', 'Basic Pay'],
   ['entitlement', 'Type of Accn Entitlement'], ['categoryRequested', 'Type of Accn Requested'], ['locationRequested', 'Location'], ['accnPool', 'Applied Accn Pool'], ['applicationGround', 'Application Ground'], ['applicationType', 'Application Type'],
-  ['mobile', 'Mobile Number'], ['email', 'Email ID'],
+  ['mobile', 'Mobile Number'],
 ];
+
+// An unsaved new application is kept in the browser until it is saved or reset,
+// so switching to another page and coming back does not lose what was typed.
+type Draft = { values: Values; docs: Doc[]; appDate: string };
+const draftKey = (username?: string) => `awas.newApplicationDraft.${username ?? 'anon'}`;
+function readDraft(key: string): Draft | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as Draft;
+    return d && typeof d.values === 'object' && Array.isArray(d.docs) ? d : null;
+  } catch {
+    return null;
+  }
+}
+function writeDraft(key: string, d: Draft) {
+  try {
+    localStorage.setItem(key, JSON.stringify(d));
+  } catch { /* storage full or blocked: the form still works, just without a draft */ }
+}
+function clearDraft(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch { /* ignore */ }
+}
+const isBlankDraft = (values: Values, docs: Doc[]) =>
+  JSON.stringify(values) === JSON.stringify(EMPTY) && JSON.stringify(docs) === JSON.stringify(DEFAULT_DOCS);
 
 function Section({ icon: Icon, title, children, className }: { icon: LucideIcon; title: string; children: ReactNode; className?: string }) {
   return (
@@ -59,8 +91,16 @@ export default function NewApplication() {
   const editId = params.get('id');
   const navigate = useNavigate();
   const toast = useToast();
-  const { canEdit } = useAuth();
+  const { canEdit, user } = useAuth();
   const { masters } = useMasters();
+  const dKey = draftKey(user?.username);
+  const [draftReady, setDraftReady] = useState(false);
+  // Rule 4 (SRO 308) table: Grade Pay → type of accommodation.
+  const [entRows, setEntRows] = useState<EntRow[]>(RULE4_DEFAULT);
+  useEffect(() => {
+    api<{ rows: EntRow[] }>('/entitlement-table').then((t) => t.rows?.length && setEntRows(t.rows)).catch(() => {});
+  }, []);
+  const [restored, setRestored] = useState(false);
   const [values, setValues] = useState<Values>(EMPTY);
   const [docs, setDocs] = useState<Doc[]>(DEFAULT_DOCS);
   const [appNo, setAppNo] = useState('');
@@ -70,23 +110,31 @@ export default function NewApplication() {
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState<number | null>(null);
   const [loaded, setLoaded] = useState<Row | null>(null);
+  // Acknowledgement to the applicant: opened after saving a new application, or from the Inform button.
+  const [informRow, setInformRow] = useState<{ row: Row; after?: () => void } | null>(null);
   const fileInputs = useRef<(HTMLInputElement | null)[]>([]);
 
   const loadNext = () => api<{ value: string }>('/c/applications/next-number').then((r) => setAppNo(r.value)).catch(() => {});
 
   useEffect(() => {
     if (!editId) {
+      const draft = readDraft(dKey);
       setLoaded(null);
-      setValues(EMPTY);
-      setDocs(DEFAULT_DOCS);
+      setValues(draft?.values ?? EMPTY);
+      setDocs(draft?.docs ?? DEFAULT_DOCS);
+      // The application is dated the day it is entered, even when an older draft is restored.
       setAppDate(isoDate());
+      setRestored(!!draft);
+      setDraftReady(true);
       loadNext();
       return;
     }
+    setDraftReady(false);
+    setRestored(false);
     api<Row>(`/c/applications/${editId}`)
       .then((r) => {
         setLoaded(r);
-        setValues(r);
+        setValues(r.gradePay || !gradePayFor(r.payLevel) ? r : { ...r, gradePay: gradePayFor(r.payLevel) });
         setDocs(r.documents?.length ? r.documents : DEFAULT_DOCS);
         setAppNo(r.applicationNo);
         setAppDate(r.applicationDate);
@@ -95,13 +143,24 @@ export default function NewApplication() {
         toast.error(e);
         navigate('/applicant-register');
       });
-  }, [editId, toast, navigate]);
+  }, [editId, toast, navigate, dKey]);
+
+  // Keep the draft up to date as the user types (new applications only).
+  useEffect(() => {
+    if (editId || !draftReady) return;
+    if (isBlankDraft(values, docs)) clearDraft(dKey);
+    else writeDraft(dKey, { values, docs, appDate });
+  }, [values, docs, appDate, editId, draftReady, dKey]);
 
   const set = (k: string, v: unknown) => {
     setValues((cur) => {
       const next = { ...cur, [k]: v };
-      if (k === 'payLevel') {
-        const ent = entitlementFor(String(v));
+      if (k === 'payLevel' || k === 'gradePay') {
+        if (k === 'payLevel') {
+          const gp = gradePayFor(String(v));
+          if (gp) next.gradePay = gp;
+        }
+        const ent = entitlementOf(entRows, next, masters.categories ?? []).category;
         if (ent) {
           next.entitlement = ent;
           if (!cur.categoryRequested || cur.categoryRequested === cur.entitlement) next.categoryRequested = ent;
@@ -127,6 +186,7 @@ export default function NewApplication() {
   );
   const m = (k: string) => masters[k] ?? [];
   const exYes = values.exServiceman === 'Yes';
+  const married = values.maritalStatus === 'Married';
   const docTypes = useMemo(() => m('documentTypes'), [masters]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const upload = async (i: number, file: File) => {
@@ -150,15 +210,20 @@ export default function NewApplication() {
     setDocs(loaded?.documents?.length ? loaded.documents : DEFAULT_DOCS);
     setErrors(new Set());
     setMessage('');
+    setRestored(false);
+    if (!editId) clearDraft(dKey);
   };
 
   const save = async () => {
-    const required: [string, string][] = values.applicationType === 'Change of Accn' ? [...REQUIRED, ['changeReason', 'Reason for Change']] : REQUIRED;
+    const required: [string, string][] = [...REQUIRED, ...(editId ? [] : NEW_ONLY_REQUIRED), ...(!editId && values.maritalStatus === 'Married' ? [['spouseName', 'Name of Spouse'] as [string, string]] : []), ...(values.applicationType === 'Change of Accn' ? [['changeReason', 'Reason for Change'] as [string, string]] : [])];
     const missing = required.filter(([k]) => values[k] === undefined || values[k] === null || String(values[k]).trim() === '');
     const bad = new Set(missing.map(([k]) => k));
     const problems: string[] = [];
     if (missing.length) problems.push(`Fill in: ${missing.map(([, l]) => l).join(', ')}.`);
     if (values.mobile && !/^\d{10}$/.test(String(values.mobile))) (bad.add('mobile'), problems.push('Mobile number must be 10 digits.'));
+    if (values.noOfChildren !== undefined && values.noOfChildren !== '' && !/^\d{1,2}$/.test(String(values.noOfChildren))) (bad.add('noOfChildren'), problems.push('No. of Children must be a number.'));
+    if (values.dateOfBirth && values.dateOfBirth > isoDate()) (bad.add('dateOfBirth'), problems.push('Date of Birth cannot be in the future.'));
+    if (values.dateOfBirth && values.dateOfEnrolment && values.dateOfBirth >= values.dateOfEnrolment) (bad.add('dateOfBirth'), problems.push('Date of Birth must be before the Date of Enrolment.'));
     if (values.dateOfRetirement && values.dateOfEnrolment && values.dateOfRetirement <= values.dateOfEnrolment) (bad.add('dateOfRetirement'), problems.push('Date of Retirement must be after the Date of Enrolment.'));
     if (values.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(values.email))) (bad.add('email'), problems.push('Enter a valid email address.'));
     if (!editId) {
@@ -183,6 +248,10 @@ export default function NewApplication() {
       } else {
         const r = await api<Row>('/c/applications', { method: 'POST', body: { ...body, applicationNo: undefined } });
         toast.success(`Application ${r.applicationNo} saved. It is now pending in Application Scrutiny.`);
+        setDraftReady(false);
+        clearDraft(dKey);
+        // Offer the acknowledgement (received – awaiting Board) straight away; then go on to scrutiny.
+        if (r.email || r.mobile) return setInformRow({ row: r, after: () => navigate('/application-scrutiny') });
       }
       if (editId) navigate(-1);
       else navigate('/application-scrutiny');
@@ -212,6 +281,12 @@ export default function NewApplication() {
         </div>
       </div>
 
+      {restored && !editId && (
+        <p className="no-print rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          Your unsaved entries have been restored. They stay here until you click <b>Save Application</b>, or <b>Reset</b> to clear the form.
+        </p>
+      )}
+
       {message && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800">{message}</p>}
 
       <Section icon={Mail} title="Application Receipt Details">
@@ -237,8 +312,30 @@ export default function NewApplication() {
         </div>
       </Section>
 
+      <Section icon={Users} title="Family Details">
+        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-[1fr_1.4fr_1.4fr_1.4fr_0.8fr]">
+          <div>
+            {L('maritalStatus', 'Marital Status', !editId)}
+            {sel('maritalStatus', 'Status', m('maritalStatuses'))}
+          </div>
+          <div>
+            {L('spouseName', 'If Married, Name of Spouse', !editId && married)}
+            <input id="spouseName" disabled={!married} className={cx('input uppercase placeholder:normal-case', inv('spouseName') && 'invalid', !married && 'opacity-55')} placeholder={married ? 'Enter Spouse Name' : 'Only if married'} value={values.spouseName ?? ''} onChange={(e) => set('spouseName', e.target.value.toUpperCase())} />
+          </div>
+          <div>
+            {L('fatherName', "Father's Name", false)}
+            <input id="fatherName" className={cx('input uppercase placeholder:normal-case', inv('fatherName') && 'invalid')} placeholder="Enter Father's Name" value={values.fatherName ?? ''} onChange={(e) => set('fatherName', e.target.value.toUpperCase())} />
+          </div>
+          <div>
+            {L('motherName', "Mother's Name", false)}
+            <input id="motherName" className={cx('input uppercase placeholder:normal-case', inv('motherName') && 'invalid')} placeholder="Enter Mother's Name" value={values.motherName ?? ''} onChange={(e) => set('motherName', e.target.value.toUpperCase())} />
+          </div>
+          <div>{L('noOfChildren', 'No. of Children', false)}{text('noOfChildren', 'e.g. 2', { inputMode: 'numeric', maxLength: 2, onChange: (e) => set('noOfChildren', e.target.value.replace(/\D/g, '')) })}</div>
+        </div>
+      </Section>
+
       <Section icon={MapPin} title="Posting & Service Details">
-        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+        <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
           <div>
             {L('officeName', 'Office Name')}
             {/* From Settings → Master Data → Office Names; an older name already on this application stays selectable. */}
@@ -247,6 +344,7 @@ export default function NewApplication() {
           <div>{L('station', 'Station', false)}{sel('station', 'Station', m('stations'))}</div>
           <div>{L('subDivision', 'Sub Division')}{sel('subDivision', 'Sub Division', m('subDivisions'))}</div>
           <div>{L('dateOfJoiningStation', 'Date of Joining in Station')}{date('dateOfJoiningStation')}</div>
+          <div>{L('dateOfBirth', 'Date of Birth', !editId)}{date('dateOfBirth')}</div>
           <div>{L('dateOfEnrolment', 'Date of Enrolment in Service')}{date('dateOfEnrolment')}</div>
           <div>{L('dateOfRetirement', 'Date of Retirement', false)}{date('dateOfRetirement')}</div>
         </div>
@@ -254,10 +352,20 @@ export default function NewApplication() {
 
       <div className="grid gap-3 xl:grid-cols-2">
         <Section icon={Coins} title="Pay Details">
-          <div className="grid gap-x-4 gap-y-2 sm:grid-cols-3">
+          <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
             <div>{L('payLevel', 'Pay Level')}{sel('payLevel', 'Level', m('payLevels'))}</div>
+            <div>
+              {L('gradePay', 'Grade Pay (₹)', !editId)}
+              {sel('gradePay', 'Grade Pay', values.gradePay && !m('gradePays').includes(String(values.gradePay)) ? [String(values.gradePay), ...m('gradePays')] : m('gradePays'))}
+            </div>
             <div>{L('payCell', 'Pay Cell')}{sel('payCell', 'Cell', m('payCells'))}</div>
             <div>{L('basicPay', 'Basic Pay (₹)')}{text('basicPay', 'Enter Basic Pay', { inputMode: 'numeric', onChange: (e) => set('basicPay', e.target.value.replace(/[^\d]/g, '')) })}</div>
+            <div className="sm:col-span-2">
+              {L('payingAuthority', 'Paying Authority', !editId)}
+              {/* Type freely or pick from Settings → Master Data → Paying Authorities. */}
+              <input id="payingAuthority" list="payingAuthority-list" className={cx('input', inv('payingAuthority') && 'invalid')} placeholder="e.g. AO GE Shillong" value={values.payingAuthority ?? ''} onChange={(e) => set('payingAuthority', e.target.value)} />
+              <datalist id="payingAuthority-list">{m('payingAuthorities').map((o) => <option key={o} value={o} />)}</datalist>
+            </div>
           </div>
         </Section>
         <Section icon={House} title="Accommodation Entitlement & Request">
@@ -313,7 +421,7 @@ export default function NewApplication() {
         <Section icon={Phone} title="Contact Information">
           <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
             <div>{L('mobile', 'Mobile Number')}{text('mobile', 'Enter 10 digit mobile no.', { inputMode: 'numeric', maxLength: 10, onChange: (e) => set('mobile', e.target.value.replace(/\D/g, '')) })}</div>
-            <div>{L('email', 'Email ID')}{text('email', 'Enter email address', { type: 'email' })}</div>
+            <div>{L('email', 'Email ID', false)}{text('email', 'Enter email address', { type: 'email' })}</div>
           </div>
         </Section>
         <Section icon={NotebookPen} title="Remarks">
@@ -395,7 +503,22 @@ export default function NewApplication() {
         <Button icon={RotateCcw} onClick={reset} className="min-w-36 justify-center py-2.5 text-base">Reset</Button>
         <Button icon={ArrowLeft} onClick={() => navigate(-1)} className="min-w-36 justify-center py-2.5 text-base">Back</Button>
         <Button icon={Printer} onClick={() => printApplication(values, docs, appNo, appDate).catch(toast.error)} className="min-w-44 justify-center py-2.5 text-base">Print Form</Button>
+        {editId && loaded && (
+          <Button icon={Mail} onClick={() => setInformRow({ row: { ...loaded, ...values } })} className="min-w-44 justify-center py-2.5 text-base" title="Email / WhatsApp / SMS the applicant">
+            Inform Applicant
+          </Button>
+        )}
       </div>
+      {informRow && (
+        <InformModal
+          app={informRow.row}
+          onClose={() => {
+            const after = informRow.after;
+            setInformRow(null);
+            after?.();
+          }}
+        />
+      )}
     </div>
   );
 }

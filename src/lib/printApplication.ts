@@ -4,12 +4,15 @@ import { fmtDate } from './format';
 
 type Values = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Doc = { description: string; mandatory: string; fileName?: string };
-type Config = { organisation: string; office: string; address: string; letterheadAlign?: string };
+type Config = { organisation: string; office: string; address: string; letterheadAlign?: string; applicationAnnexure?: string; applicationAuthority?: string };
 
 /** Compact styles that keep the whole application on one A4 page. */
 const CSS = `
   @page{size:A4}
   body{font-size:10.5px;line-height:1.35}
+  .auth{margin:0 0 6px}
+  .auth .anx{text-align:right;font-weight:700;text-decoration:underline;font-size:11px}
+  .auth .rules{text-align:center;font-weight:700;text-decoration:underline;font-size:12.5px;line-height:1.35;margin-top:2px}
   .head{text-align:center;border-bottom:2px solid #7a1030;padding-bottom:4px;margin-bottom:6px}
   .head b{font-size:13px} .head div{font-size:10px;color:#444}
   h1{font-size:13px;text-align:center;margin:4px 0;text-decoration:underline;color:#000}
@@ -17,7 +20,7 @@ const CSS = `
   h3{margin:6px 0 2px;font-size:11px;background:#f3e1e6;padding:2px 6px;border-left:3px solid #7a1030}
   table{width:100%;border-collapse:collapse;margin:0}
   td,th{border:1px solid #999;padding:2px 5px;vertical-align:top}
-  td.l{width:17%;background:#fafafa;font-weight:600;color:#333}
+  td.l{width:17%;background:#fafafa;font-weight:700;color:#000}
   td.v{width:16%}
   th{background:#f3e1e6;text-align:left}
   .decl{margin-top:6px;font-size:10px}
@@ -25,6 +28,14 @@ const CSS = `
   .sign div{text-align:center;min-width:170px;border-top:1px solid #333;padding-top:2px}
   .office{margin-top:10px;border:1px dashed #999;padding:4px 6px;font-size:10px}
   .office .sign{margin-top:20px}`;
+
+/** Annexure label (top right) and the authority / rules heading (centre, bold, underlined), from Settings. */
+function authorityBlock(c: Config): string {
+  const anx = (c.applicationAnnexure ?? '').trim();
+  const lines = String(c.applicationAuthority ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!anx && !lines.length) return '';
+  return `<div class="auth">${anx ? `<div class="anx">${esc(anx)}</div>` : ''}${lines.length ? `<div class="rules">${lines.map(esc).join('<br>')}</div>` : ''}</div>`;
+}
 
 const v = (x: unknown, date = false) => {
   if (x === undefined || x === null || x === '') return '&nbsp;';
@@ -48,7 +59,7 @@ export async function printApplication(values: Values, docs: Doc[], appNo: strin
   const docRows = docs.filter((d) => d.description?.trim());
 
   const html = `<style>${CSS}</style>
-  <div class="head" style="text-align:${c.letterheadAlign === 'centre' ? 'center' : 'left'}"><b>${esc(c.organisation)}</b><div>${esc(c.office)}${c.address ? ` · ${esc(c.address)}` : ''}</div></div>
+  ${authorityBlock(c)}
   <h1>APPLICATION FOR GOVERNMENT MARRIED ACCOMMODATION</h1>
   <div class="ref"><span>Application No.: <b>${v(appNo)}</b></span><span>Application Type: <b>${v(values.applicationType)}${values.applicationType === 'Change of Accn' && values.changeReason ? ` (${esc(values.changeReason)})` : ''}</b></span><span>Date: <b>${v(appDate, true)}</b></span></div>
 
@@ -56,13 +67,13 @@ export async function printApplication(values: Values, docs: Doc[], appNo: strin
   ${grid([["Individual's Appl. No.", values.indApplicationNo], ["Individual's Appl. Date", values.indApplicationDate, true], ['Date of Receipt', values.receivedDate, true], ['Letter No.', values.forwardingLetterNo], ['Letter Date', values.forwardingLetterDate, true], ['Forwarded By', values.forwardedBy]])}
 
   <h3>1. Service &amp; Personal Details</h3>
-  ${grid([['Service No.', values.serviceNo], ['Rank', values.rank], ['Trade', values.trade], ['Name', values.name], ['Mobile No.', values.mobile], ['Email ID', values.email]])}
+  ${grid([['Service No.', values.serviceNo], ['Rank', values.rank], ['Trade', values.trade], ['Name', values.name], ['Mobile No.', values.mobile], ['Email ID', values.email], ['Marital Status', values.maritalStatus], ['Name of Spouse', values.spouseName], ['No. of Children', values.noOfChildren], ["Father's Name", values.fatherName], ["Mother's Name", values.motherName]])}
 
   <h3>2. Posting &amp; Service Details</h3>
-  ${grid([['Office Name', values.officeName], ['Station', values.station], ['Sub Division', values.subDivision], ['Joined Station', values.dateOfJoiningStation, true], ['Date of Enrolment', values.dateOfEnrolment, true], ['Date of Retirement', values.dateOfRetirement, true]])}
+  ${grid([['Office Name', values.officeName], ['Station', values.station], ['Sub Division', values.subDivision], ['Joined Station', values.dateOfJoiningStation, true], ['Date of Birth', values.dateOfBirth, true], ['Date of Enrolment', values.dateOfEnrolment, true], ['Date of Retirement', values.dateOfRetirement, true]])}
 
   <h3>3. Pay Details &amp; Accommodation Requested</h3>
-  ${grid([['Pay Level', values.payLevel], ['Pay Cell', values.payCell], ['Basic Pay (₹)', values.basicPay], ['Entitlement', values.entitlement], ['Accn Requested', values.categoryRequested], ['Location', values.locationRequested], ['Accn Pool', values.accnPool], ['Application Ground', values.applicationGround]])}
+  ${grid([['Pay Level', values.payLevel], ['Grade Pay (₹)', values.gradePay], ['Pay Cell', values.payCell], ['Basic Pay (₹)', values.basicPay], ['Paying Authority', values.payingAuthority], ['Entitlement', values.entitlement], ['Accn Requested', values.categoryRequested], ['Location', values.locationRequested], ['Accn Pool', values.accnPool], ['Application Ground', values.applicationGround]])}
 
   <h3>4. Previous Accommodation (if any)</h3>
   ${grid([['Quarter No.', values.prevQuarterNo], ['Category', values.prevCategory], ['Station', values.prevStation], ['From', values.prevFrom, true], ['To', values.prevTo, true], ['Reason for Vacation', values.prevReason]])}
@@ -84,7 +95,7 @@ export async function printApplication(values: Values, docs: Doc[], appNo: strin
 
   <div class="office"><b>For Office Use</b> — ${
     values.scrutinyRule
-      ? `<b>${values.status === 'Rejected' ? `Rejected${values.rejectionReason ? ` (${esc(values.rejectionReason)})` : ''} against` : 'Accepted under'}</b> ${esc(values.scrutinyRule)}${values.scrutinyPolicy ? ` — ${esc(values.scrutinyPolicy)}` : ''}${values.scrutinyDate ? ` on ${fmtDate(values.scrutinyDate)}` : ''}${values.scrutinisedBy ? ` by ${esc(values.scrutinisedBy)}` : ''}`
+      ? `<b>${values.status === 'Rejected' ? `Rejected${values.rejectionReason ? ` (${esc(values.rejectionReason)})` : ''} against` : 'Accepted under'}</b> ${esc(values.scrutinyRuleShort || values.scrutinyRule)}${values.scrutinyPolicy ? ` — ${esc(values.scrutinyPolicy)}` : ''}${values.scrutinyDate ? ` on ${fmtDate(values.scrutinyDate)}` : ''}${values.scrutinisedBy ? ` by ${esc(values.scrutinisedBy)}` : ''}`
       : 'Received on: ____________ &nbsp; Eligibility: Eligible / Not Eligible &nbsp; Waiting List Sl. No.: ________'
   }
     <div class="sign"><div>Dealing Clerk</div><div>Officer In-Charge</div></div></div>`;
@@ -103,7 +114,7 @@ const BLANK_CSS = `
   .opts td{height:auto;padding:3px 5px}
   .note{font-size:9.5px;color:#444;margin:2px 0 4px}
   table.fill td{border:none;padding:9px 6px 0 0;width:33.33%}
-  .f{display:flex;align-items:flex-end;gap:4px;white-space:nowrap;font-weight:600;color:#333}
+  .f{display:flex;align-items:flex-end;gap:4px;white-space:nowrap;font-weight:700;color:#000}
   .f i{flex:1;border-bottom:1px solid #555;height:13px;min-width:30px}`;
 
 const boxes = (options: string[]) => options.map((o) => `<span class="box"></span>${esc(o)}`).join(' ');
@@ -127,19 +138,21 @@ export async function printBlankApplication(masters: Record<string, string[]>) {
   const docs = m('documentTypes', ['Application Approved by Competent Authority', 'Salary Slip', 'Other Documents']);
 
   const html = `<style>${CSS}${BLANK_CSS}</style>
-  <div class="head" style="text-align:${c.letterheadAlign === 'centre' ? 'center' : 'left'}"><b>${esc(c.organisation)}</b><div>${esc(c.office)}${c.address ? ` · ${esc(c.address)}` : ''}</div></div>
+  ${authorityBlock(c)}
   <h1>APPLICATION FOR GOVERNMENT MARRIED ACCOMMODATION</h1>
   <p class="note">Fill in BLOCK LETTERS. Tick (✓) the applicable boxes. Enclose self-attested copies of the documents listed in Part 7 and submit through proper channel.</p>
   <table class="opts"><tr><td class="l">Application Type</td><td>${boxes(['Fresh', 'Change of Accn'])} &nbsp;&nbsp; <i>If change, reason:</i> ${boxes(m('changeReasons', ['Promotion', 'Accn Under Repair', 'Other']))}</td></tr></table>
 
   <h3>1. Service &amp; Personal Details</h3>
   ${blankGrid(['Service No.', 'Rank', 'Trade', 'Name', 'Mobile No.', 'Email ID'])}
+  <table class="opts"><tr><td class="l">Marital Status</td><td>${boxes(m('maritalStatuses', ['Married', 'Unmarried', 'Widow / Widower', 'Divorced', 'Separated']))}</td></tr></table>
+  ${blankGrid(['If Married, Name of Spouse', "Father's Name", "Mother's Name", 'No. of Children'])}
 
   <h3>2. Posting &amp; Service Details</h3>
-  ${blankGrid(['Office Name', 'Station', 'Sub Division', 'Joined Station', 'Date of Enrolment', 'Date of Retirement'])}
+  ${blankGrid(['Office Name', 'Station', 'Sub Division', 'Joined Station', 'Date of Birth', 'Date of Enrolment', 'Date of Retirement'])}
 
   <h3>3. Pay Details &amp; Accommodation Requested</h3>
-  ${blankGrid(['Pay Level', 'Pay Cell', 'Basic Pay (₹)', 'Entitlement', 'Location Requested'])}
+  ${blankGrid(['Pay Level', 'Grade Pay (₹)', 'Pay Cell', 'Basic Pay (₹)', 'Paying Authority', 'Entitlement', 'Location Requested'])}
   <table class="opts">
     <tr><td class="l">Accn Requested</td><td>${boxes(m('categories', ['Type I', 'Type II', 'Type III', 'Type IV']))}</td></tr>
     <tr><td class="l">Accn Pool</td><td>${boxes(m('accnPools', ['Defence Pool', 'General Pool', 'Station Pool']))}</td></tr>

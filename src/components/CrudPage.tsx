@@ -29,7 +29,8 @@ export type FilterDef = {
   /** Load the options from an API path that returns a list of strings, e.g. '/offices'. */
   optionsFrom?: string;
   /** Not applied while this other filter has a value (e.g. the year is ignored during a name search). */
-  overriddenBy?: string;
+  /** Ignored while any of these filters has a value (e.g. a year filter while searching a quarter no.). */
+  overriddenBy?: string | string[];
 };
 
 export type ColumnDef = {
@@ -100,6 +101,10 @@ export type ModuleConfig = {
   editTo?: (r: Row) => string;
   noEdit?: boolean;
   noDelete?: boolean;
+  /** Show tick boxes so several records can be deleted together. */
+  bulkDelete?: boolean;
+  /** Extra warning shown in the delete confirmation (what else deleting changes). */
+  deleteNote?: ReactNode;
   deleteLabel?: (r: Row) => string;
   headerToolbar?: boolean;
   importable?: { columns: { key: string; label: string }[]; sample: Record<string, string> };
@@ -412,12 +417,13 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
   const [data, setData] = useState<Page>({ rows: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Row | null>(null);
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [modal, setModal] = useState<ReactNode>(null);
   const [version, setVersion] = useState(0);
 
   const query = useMemo(() => {
     const q: Record<string, string> = { ...cfg.baseQuery, ...cfg.tabs?.[tab]?.query };
-    for (const f of cfg.filters ?? []) if (filters[f.name] && !(f.overriddenBy && filters[f.overriddenBy])) q[f.param ?? f.name] = filters[f.name];
+    for (const f of cfg.filters ?? []) if (filters[f.name] && ![f.overriddenBy ?? []].flat().some((o) => filters[o])) q[f.param ?? f.name] = filters[f.name];
     if (cfg.sort) q.sort = cfg.sort;
     if (cfg.dir) q.dir = cfg.dir;
     return q;
@@ -451,10 +457,19 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
     setPage(1);
     setSelected(null);
   }, []);
+  // Ticks apply to what is on screen: clear them when the filter, tab or page changes.
+  useEffect(() => setTicked(new Set()), [query, page]);
+  const onCheck = useCallback((ids: number[], on: boolean) => {
+    setTicked((cur) => {
+      const next = new Set(cur);
+      for (const id of ids) on ? next.add(id) : next.delete(id);
+      return next;
+    });
+  }, []);
   const ctx: Ctx = { reload, open: (render) => setModal(render(close)), toast, confirm, navigate, fetchAll, query, version, filters, setFilter };
 
   const singular = cfg.singular ?? 'record';
-  const subtitleForPrint = [cfg.subtitle, ...(cfg.filters ?? []).filter((f) => filters[f.name]).map((f) => `${f.label}: ${filters[f.name]}`)].filter(Boolean).join(' · ');
+  const subtitleForPrint = [cfg.subtitle, ...(cfg.filters ?? []).filter((f) => filters[f.name] && ![f.overriddenBy ?? []].flat().some((o) => filters[o])).map((f) => `${f.label}: ${filters[f.name]}`)].filter(Boolean).join(' · ');
 
   const openForm = (row: Row | null, prefill?: Values) => {
     if (row && cfg.editTo) return navigate(cfg.editTo(row));
@@ -490,7 +505,7 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
   const remove = async (row: Row) => {
     const ok = await confirm({
       title: `Delete ${singular}`,
-      message: <>Delete <b>{cfg.deleteLabel?.(row) ?? `this ${singular}`}</b>? This cannot be undone.</>,
+      message: <>Delete <b>{cfg.deleteLabel?.(row) ?? `this ${singular}`}</b>? This cannot be undone.{cfg.deleteNote && <p className="mt-2 text-sm text-amber-800">{cfg.deleteNote}</p>}</>,
       confirmLabel: 'Delete',
       danger: true,
     });
@@ -504,6 +519,42 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
       toast.error(e);
     }
   };
+
+  const removeTicked = async () => {
+    const rows = data.rows.filter((r) => ticked.has(r.id));
+    if (!rows.length) return;
+    const plural = `${singular}${rows.length === 1 ? '' : 's'}`;
+    const ok = await confirm({
+      title: `Delete ${rows.length} ${plural}`,
+      message: (
+        <>
+          Delete these <b>{rows.length}</b> {plural}? This cannot be undone.
+          {cfg.deleteNote && <p className="mt-2 text-sm text-amber-800">{cfg.deleteNote}</p>}
+          <ul className="mt-2 max-h-48 list-disc overflow-y-auto pl-5 text-sm">
+            {rows.map((r) => <li key={r.id}>{cfg.deleteLabel?.(r) ?? `#${r.id}`}{r.name ? ` – ${r.name}` : ''}</li>)}
+          </ul>
+        </>
+      ),
+      confirmLabel: `Delete ${rows.length}`,
+      danger: true,
+    });
+    if (!ok) return;
+    const failed: string[] = [];
+    for (const r of rows) {
+      try {
+        await api(`/c/${cfg.collection}/${r.id}`, { method: 'DELETE' });
+      } catch (e) {
+        failed.push(`${cfg.deleteLabel?.(r) ?? `#${r.id}`}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    const done = rows.length - failed.length;
+    if (done) toast.success(`${done} ${singular}${done === 1 ? '' : 's'} deleted.`);
+    if (failed.length) toast.error(`${failed.length} could not be deleted. ${failed.join(' · ')}`);
+    setTicked(new Set());
+    setSelected(null);
+    reload();
+  };
+  const bulk = canEdit && !cfg.noDelete && !!cfg.bulkDelete;
 
   const view = (row: Row) =>
     setModal(
@@ -556,7 +607,18 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
             {a.label}
           </Button>
         ))}
-      {canEdit && !cfg.noDelete && !cfg.headerToolbar && <Button icon={Trash2} onClick={requireRow(remove)}>Delete</Button>}
+      {canEdit && !cfg.noDelete && !cfg.headerToolbar && !bulk && <Button icon={Trash2} onClick={requireRow(remove)}>Delete</Button>}
+      {bulk && !cfg.headerToolbar && (
+        <Button
+          icon={Trash2}
+          disabled={!ticked.size}
+          title={ticked.size ? undefined : `Tick the ${singular}s to delete in the table first`}
+          className={ticked.size ? 'border-red-600 text-red-700 hover:bg-red-50' : undefined}
+          onClick={removeTicked}
+        >
+          {ticked.size ? `Delete Selected (${ticked.size})` : 'Delete Selected'}
+        </Button>
+      )}
       {cfg.exportable !== false && !cfg.importable && <Button icon={FileSpreadsheet} onClick={exportRows}>Export Excel</Button>}
       <Button
         icon={Printer}
@@ -689,6 +751,8 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
           selectedId={selected?.id}
           onSelect={(r) => setSelected((s) => (s?.id === r.id ? null : r))}
           actions={rowActions}
+          checked={bulk ? ticked : undefined}
+          onCheck={bulk ? onCheck : undefined}
         />
         <Pagination page={page} pageSize={PAGE_SIZE} total={data.total} onPage={setPage} noun={cfg.noun} />
       </Card>

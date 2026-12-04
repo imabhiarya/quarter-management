@@ -1,6 +1,7 @@
 import { db, insert, count, tx, isoDate, addDays, addYears } from './db.ts';
 import { hashPassword } from './auth.ts';
 import { nextNumber, priorityFor, DEFAULT_CONFIG } from './logic.ts';
+import { entitlementOf, RULE4_DEFAULT } from '../src/lib/entitlement.ts';
 
 export const MASTERS: Record<string, string[]> = {
   stations: ['Station A', 'Station B', 'Station C'],
@@ -10,6 +11,10 @@ export const MASTERS: Record<string, string[]> = {
   trades: ['Engrs', 'Sigs', 'Arty', 'Inf', 'ASC', 'EME', 'AOC', 'AMC', 'Clerk', 'Admin'],
   payLevels: Array.from({ length: 14 }, (_, i) => `L-${i + 1}`),
   payCells: Array.from({ length: 20 }, (_, i) => String(i + 1)),
+  payingAuthorities: ['AO GE Shillong'],
+  auditTypes: ['RTI', 'FS', 'Audit', 'CP GRAM', 'Other'],
+  maritalStatuses: ['Married', 'Unmarried', 'Widow / Widower', 'Divorced', 'Separated'],
+  gradePays: ['1300', '1400', '1600', '1650', '1800', '1900', '2000', '2400', '2800', '4200', '4600', '4800', '5400', '6600', '7600', '8700', '8900', '10000'],
   vacationReasons: ['Transfer', 'Posting Out', 'Retirement', 'Own Accommodation', 'Change of Accommodation', 'Death', 'Other'],
   documentTypes: ['Application Approved by Competent Authority', 'Salary Slip', 'Marriage Certificate', 'Posting Order', 'Other Documents'],
   designations: ['Chairman', 'Member Secretary', 'BSO (Accom)', 'Committee', 'Dealing Clerk'],
@@ -39,12 +44,22 @@ function person(i: number) {
 }
 
 function categoryFor(payLevel: string) {
-  const n = Number(payLevel.replace(/\D/g, ''));
-  return n <= 5 ? 'Type I' : n <= 9 ? 'Type II' : n <= 12 ? 'Type III' : 'Type IV';
+  return entitlementOf(RULE4_DEFAULT, { payLevel }, MASTERS.categories).category || 'Type I';
 }
 
 export function seed(force = false): boolean {
   if (!force && count('users') > 0) return false;
+  if (!force) {
+    // A fresh install: lists and settings only. The first Administrator is created on the setup screen
+    // (or the users come back with a restored backup). Demo data with logins: npm run seed.
+    const fresh = !count('masters') && !count('config');
+    if (fresh)
+      tx(() => {
+        for (const [key, values] of Object.entries(MASTERS)) insert('masters', { key, values });
+        insert('config', { ...DEFAULT_CONFIG });
+      });
+    return true;
+  }
 
   tx(() => {
     if (force) db.exec('DELETE FROM records; DELETE FROM uploads;');

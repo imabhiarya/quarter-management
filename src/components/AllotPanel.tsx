@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { KeyRound, UserCheck, Save, Paperclip, Inbox, CheckCircle2 } from 'lucide-react';
+import { KeyRound, UserCheck, Save, Paperclip, Inbox, CheckCircle2, Printer } from 'lucide-react';
 import { api, type Page, type Row } from '../lib/api';
+import { PayInfo, payDetail, payText } from './PayInfo';
+import { printTable } from '../lib/exporters';
 import { useAuth, useMasters, useToast } from '../lib/context';
 import { fmtDate, isoDate } from '../lib/format';
 import { Badge, Button, Card, Label, Modal, Select, cx } from './ui';
 import { DocumentsModal } from './Workflow';
 import { ApplicationLink } from './ApplicationViewer';
-import { PriorityChip, PriorityControls, usePriorityRules } from './PriorityControls';
+import { PriorityChip, PriorityControls, priorityText, usePriorityRules } from './PriorityControls';
 
 const ACCEPTED = ['Eligible', 'Recommended'];
 const entitledType = (a: Row) => a.entitlement || a.categoryRequested || '';
@@ -28,6 +30,19 @@ function AllotModal({ app, vacant, onClose, onDone }: { app: Row; vacant: Row[];
         .sort((a, b) => b.score - a.score || a.q.quarterNo.localeCompare(b.q.quarterNo, 'en-GB', { numeric: true })),
     [vacant, type, app],
   );
+  const { masters } = useMasters();
+  // Only quarters at the location applied for, unless another location (or all) is chosen above the list.
+  const applied = String(app.locationRequested ?? '');
+  const [loc, setLoc] = useState(applied);
+  const shown = options.filter(({ q }) => !loc || (q.location ?? '') === loc);
+  const countAt = (l: string) => options.filter(({ q }) => !l || (q.location ?? '') === l).length;
+  const locOptions = [
+    { value: '', label: `All locations (${countAt('')} vacant)` },
+    ...[...new Set([...(masters.locations ?? []), ...options.map(({ q }) => String(q.location ?? '')).filter(Boolean), ...(applied ? [applied] : [])])].map((l) => ({
+      value: l,
+      label: `${l}${l === applied ? ' (applied for)' : ''} – ${countAt(l)} vacant`,
+    })),
+  ];
   const [quarterNo, setQuarterNo] = useState('');
   const [allotmentDate, setAllotmentDate] = useState(isoDate());
   const [fromDate, setFromDate] = useState(isoDate());
@@ -60,28 +75,41 @@ function AllotModal({ app, vacant, onClose, onDone }: { app: Row; vacant: Row[];
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon={Save} loading={busy} disabled={!options.length} onClick={submit}>Allot Quarter</Button>
+          <Button variant="primary" icon={Save} loading={busy} disabled={!shown.length} onClick={submit}>Allot Quarter</Button>
         </>
       }
     >
       <div className="mb-4 grid gap-x-6 gap-y-1 rounded-lg bg-slate-50 px-4 py-3 text-sm sm:grid-cols-2">
         <div className="sm:col-span-2 text-base font-semibold text-slate-900">{rankName(app)} <span className="font-normal text-slate-600">({app.serviceNo})</span></div>
         <div>Application: <b>{app.applicationNo}</b></div>
-        <div>Pay Level: <b>{app.payLevel}</b></div>
+        <div>Pay Level: <b>{app.payLevel}</b>{payDetail(app) && <span className="text-slate-600"> · {payDetail(app)}</span>}</div>
         <div>Entitlement: <b className="text-brand-700">{type || '—'}</b></div>
         <div>Requested: <b>{app.categoryRequested}</b></div>
         <div>Pool / Location: <b>{app.accnPool || '—'} / {app.locationRequested || '—'}</b></div>
         <div>Ground: <b>{app.applicationGround || 'Regular'}</b> · {app.applicationType}</div>
       </div>
 
-      <Label required>Vacant {type} quarters</Label>
-      {options.length === 0 ? (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          No {type} quarter is vacant at present. Record a vacation, or mark a repaired quarter vacant, to allot one.
+      <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
+        <Label required>Vacant {type} quarters{loc ? ` at ${loc}` : ' (all locations)'}</Label>
+        <div className="w-full sm:w-80">
+          <Label htmlFor="al-loc">Location <span className="font-normal text-slate-500">(optional – to allot elsewhere)</span></Label>
+          <Select id="al-loc" value={loc} onChange={(v) => (setLoc(v), setQuarterNo(''), setError(''))} options={locOptions} />
+        </div>
+      </div>
+      {shown.length === 0 ? (
+        <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {options.length === 0 ? (
+            <>No {type} quarter is vacant at present. Record a vacation, or mark a repaired quarter vacant, to allot one.</>
+          ) : (
+            <>
+              <b>Not vacant:</b> no {type} quarter is vacant at <b>{loc}</b>{loc === applied ? ' (the location applied for)' : ''}.
+              {' '}{options.length} {type} quarter{options.length === 1 ? ' is' : 's are'} vacant elsewhere – choose another location above to allot one there.
+            </>
+          )}
         </p>
       ) : (
         <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200" role="radiogroup">
-          {options.map(({ q, score }) => (
+          {shown.map(({ q, score }) => (
             <label key={q.id} className={cx('flex cursor-pointer items-center gap-3 border-b border-slate-100 px-3 py-2 text-sm last:border-0 hover:bg-brand-50', quarterNo === q.quarterNo && 'bg-brand-100/70')}>
               <input type="radio" name="quarter" className="size-4 accent-brand-700" checked={quarterNo === q.quarterNo} onChange={() => (setQuarterNo(q.quarterNo), setError(''))} />
               <span className="w-24 font-bold">{q.quarterNo}</span>
@@ -169,6 +197,32 @@ export function AllotPanel({ onAllotted, version }: { onAllotted: () => void; ve
   const vacantAtLocation = (a: Row) => (a.locationRequested ? vacant.filter((q) => q.category === entitledType(a) && q.location === a.locationRequested).length : 0);
   const list = (apps ?? []).filter((a) => (!type || entitledType(a) === type) && inPrio(a));
 
+  /** Prints the list as shown (current type, location and priority filters), with date of enrolment. */
+  const printList = () => {
+    const filters = [type || 'All types', locFilter && `Location: ${locFilter}`, prioFilter && prioOptions.find((o) => o.value === prioFilter)?.label].filter(Boolean).join(' · ');
+    printTable(
+      'Accepted Applicants – Awaiting Allotment',
+      `${filters}. Priority order: ${priorityText(prio.rules)}. Within each priority, seniority is by date of enrolment, then date of application.`,
+      [
+        { label: 'Seniority', value: (a) => String(a.seniorityNo ?? '') },
+        ...(showPrio ? [{ label: 'Priority', value: (a: Row) => a.priorityLabel ?? '' }] : []),
+        { label: 'Application No.', value: (a) => a.applicationNo ?? '' },
+        { label: 'Application Date', value: (a) => fmtDate(a.applicationDate) },
+        { label: 'Rank', value: (a) => a.rank ?? '' },
+        { label: 'Name', value: (a) => a.name ?? '' },
+        { label: 'Office Name', value: (a) => a.officeName ?? '' },
+        { label: 'Service No.', value: (a) => a.serviceNo ?? '' },
+        { label: 'Pay Level / GP / BP', value: payText },
+        { label: 'Entitlement', value: (a) => entitledType(a) },
+        { label: 'Pool / Location', value: (a) => `${a.accnPool || '—'} / ${a.locationRequested || '—'}` },
+        { label: 'Ground', value: (a) => a.applicationGround || 'Regular' },
+        { label: 'Date of Enrolment', value: (a) => fmtDate(a.dateOfEnrolment) },
+        { label: 'Accepted On', value: (a) => fmtDate(a.scrutinyDate) },
+      ],
+      list,
+    );
+  };
+
   return (
     <Card className="overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-brand-100 bg-gradient-to-r from-brand-50 to-white px-4 py-3">
@@ -200,6 +254,7 @@ export function AllotPanel({ onAllotted, version }: { onAllotted: () => void; ve
             <Select id="allot-prio" value={prioFilter} onChange={setPrioFilter} options={prioOptions} placeholder="All Priorities" />
           </div>
         )}
+        <Button icon={Printer} className="no-print" onClick={printList} disabled={!list.length}>Print List</Button>
       </div>
       <PriorityControls rules={prio.rules} onSave={prio.save} className="m-3" />
       <div className="overflow-x-auto">
@@ -210,13 +265,15 @@ export function AllotPanel({ onAllotted, version }: { onAllotted: () => void; ve
               {showPrio && <th>Priority</th>}
               <th>Application No.</th>
               <th>Application Date</th>
-              <th>Rank &amp; Name</th>
+              <th>Rank</th>
+              <th>Name</th>
               <th>Office Name</th>
               <th>Service No.</th>
               <th>Pay Level</th>
               <th>Entitlement</th>
               <th>Pool / Location</th>
               <th>Ground</th>
+              <th>Date of Enrolment</th>
               <th>Accepted On</th>
               <th>Status</th>
               <th className="text-center">Vacant of Type</th>
@@ -225,11 +282,11 @@ export function AllotPanel({ onAllotted, version }: { onAllotted: () => void; ve
           </thead>
           <tbody>
             {apps === null && (
-              <tr><td colSpan={showPrio ? 15 : 14}><div className="h-5 animate-pulse rounded bg-slate-100" /></td></tr>
+              <tr><td colSpan={showPrio ? 17 : 16}><div className="h-5 animate-pulse rounded bg-slate-100" /></td></tr>
             )}
             {apps && list.length === 0 && (
               <tr>
-                <td colSpan={showPrio ? 15 : 14} className="py-8 text-center text-slate-500">
+                <td colSpan={showPrio ? 17 : 16} className="py-8 text-center text-slate-500">
                   <Inbox className="mx-auto mb-2 size-7 opacity-50" />
                   No accepted applicants waiting{type ? ` for ${type}` : ''}{locFilter ? ` at ${locFilter}` : ''}{prioFilter ? ' in this priority' : ''}. Accept applications in Application Scrutiny first.
                 </td>
@@ -243,13 +300,15 @@ export function AllotPanel({ onAllotted, version }: { onAllotted: () => void; ve
                   {showPrio && <td><PriorityChip row={a} /></td>}
                   <td className="whitespace-nowrap"><ApplicationLink no={a.applicationNo} /></td>
                   <td className="whitespace-nowrap">{fmtDate(a.applicationDate)}</td>
-                  <td className="font-medium">{rankName(a)}</td>
+                  <td>{a.rank || '—'}</td>
+                  <td className="font-medium">{a.name}</td>
                   <td>{a.officeName || '—'}</td>
                   <td>{a.serviceNo}</td>
-                  <td>{a.payLevel}</td>
+                  <td><PayInfo row={a} /></td>
                   <td className="font-semibold">{entitledType(a)}</td>
                   <td>{a.accnPool || '—'} / {a.locationRequested || '—'}</td>
                   <td>{a.applicationGround || 'Regular'}</td>
+                  <td className="whitespace-nowrap font-semibold">{fmtDate(a.dateOfEnrolment)}</td>
                   <td className="whitespace-nowrap">{fmtDate(a.scrutinyDate)}</td>
                   <td><Badge status={a.status} /></td>
                   <td className="text-center">

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Award, Eye, FileSpreadsheet, KeyRound, Printer, Inbox } from 'lucide-react';
 import { api, type Row } from '../lib/api';
+import { PayInfo, payText } from '../components/PayInfo';
 import { useAuth, useMasters, useToast } from '../lib/context';
 import { fmtDate } from '../lib/format';
 import { esc, printHtml, PAGE_BREAK, type PlainColumn } from '../lib/exporters';
@@ -24,7 +25,6 @@ const FILTERS: FilterDef[] = [
 const EMPTY = Object.fromEntries(FILTERS.map((f) => [f.name, '']));
 const ALLOTTABLE = ['Eligible', 'Recommended'];
 
-const rankName = (r: Row) => `${r.rank && r.rank !== 'Civilian' ? `${r.rank} ` : ''}${r.name}`;
 
 const COLUMNS: PlainColumn[] = [
   { label: 'Seniority No.', value: (r) => String(r.seniorityNo) },
@@ -33,9 +33,10 @@ const COLUMNS: PlainColumn[] = [
   { label: 'Application No.', value: (r) => r.applicationNo ?? '' },
   { label: 'Application Date', value: (r) => fmtDate(r.applicationDate) },
   { label: 'Service No.', value: (r) => r.serviceNo ?? '' },
-  { label: 'Rank & Name', value: rankName },
+  { label: 'Rank', value: (r) => r.rank ?? '' },
+  { label: 'Name', value: (r) => r.name ?? '' },
   { label: 'Office Name', value: (r) => r.officeName ?? '' },
-  { label: 'Pay Level', value: (r) => r.payLevel ?? '' },
+  { label: 'Pay Level / Grade Pay / Basic Pay', value: payText },
   { label: 'Accn Pool', value: (r) => r.accnPool ?? '' },
   { label: 'Location', value: (r) => r.locationRequested ?? '' },
   { label: 'Ground', value: (r) => r.applicationGround ?? '' },
@@ -156,7 +157,8 @@ export default function Seniority() {
                   <th>Application No.</th>
                   <th>Application Date</th>
                   <th>Service No.</th>
-                  <th>Rank &amp; Name</th>
+                  <th>Rank</th>
+                  <th>Name</th>
                   <th>Office Name</th>
                   <th>Pay Level</th>
                   <th>Location</th>
@@ -176,9 +178,10 @@ export default function Seniority() {
                     <td className="whitespace-nowrap"><ApplicationLink no={r.applicationNo} /></td>
                     <td className="whitespace-nowrap">{fmtDate(r.applicationDate)}</td>
                     <td>{r.serviceNo}</td>
-                    <td className="font-medium">{rankName(r)}</td>
+                    <td>{r.rank || '—'}</td>
+                    <td className="font-medium">{r.name}</td>
                     <td>{r.officeName || '—'}</td>
-                    <td>{r.payLevel}</td>
+                    <td><PayInfo row={r} /></td>
                     <td>{r.locationRequested || '—'}</td>
                     <td>{r.applicationGround || '—'}</td>
                     <td>{r.applicationType === 'Change of Accn' ? 'Change' : r.applicationType}</td>

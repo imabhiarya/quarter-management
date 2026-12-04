@@ -5,8 +5,9 @@
  * (e.g. to a pen drive) and restored later, fully offline.
  */
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { db, DATA_DIR, UPLOAD_DIR } from './db.ts';
 import { buildZip, type ZipEntry } from './zip.ts';
@@ -24,6 +25,140 @@ const kindSlug: Record<BackupKind, string> = { Manual: 'manual', Automatic: 'aut
 const slugKind = Object.fromEntries(Object.entries(kindSlug).map(([k, v]) => [v, k])) as Record<string, BackupKind>;
 
 export const isBackupName = (name: string) => NAME_RE.test(name);
+
+/* ------------------------------------------------------------------ */
+/* Second copy: every backup is also copied to a folder outside this   */
+/* computer's data folder (pen drive, external disk, OneDrive …), so   */
+/* the data survives if this computer fails.                           */
+/* ------------------------------------------------------------------ */
+
+// Kept on this computer only (not inside backups): a pen drive's letter differs from PC to PC.
+const COPY_SETTINGS = join(DATA_DIR, 'backup-copy.json');
+export type CopyStatus = { folder: string; lastCopyAt?: string; lastCopyName?: string; lastError?: string; lastErrorAt?: string };
+
+function readCopy(): CopyStatus {
+  try {
+    const s = JSON.parse(readFileSync(COPY_SETTINGS, 'utf8'));
+    return { folder: String(s.folder ?? ''), lastCopyAt: s.lastCopyAt, lastCopyName: s.lastCopyName, lastError: s.lastError, lastErrorAt: s.lastErrorAt };
+  } catch {
+    return { folder: '' };
+  }
+}
+const writeCopy = (s: CopyStatus) => writeFileSync(COPY_SETTINGS, JSON.stringify(s, null, 2));
+export const copyStatus = () => readCopy();
+
+/** Checks a folder can be written to (creating it if needed). Throws a readable message if not. */
+function checkFolder(folder: string) {
+  try {
+    mkdirSync(folder, { recursive: true });
+    const probe = join(folder, `.awas-write-test-${process.pid}`);
+    writeFileSync(probe, 'ok');
+    unlinkSync(probe);
+  } catch {
+    throw new Error(`Cannot write to ${folder}. Check that the pen drive / disk is connected and the folder is not read-only.`);
+  }
+}
+
+export type Drive = { folder: string; label: string; kind: 'Pen drive' | 'OneDrive' | 'Disk' | 'Network'; freeGB: number | null; sameDisk: boolean; recommended: boolean };
+
+/**
+ * Places on this computer a second copy can go: each drive (pen drives first) and the OneDrive folder,
+ * each with a suggested "AWAS-Backup" folder. Windows only; elsewhere the folder is typed in.
+ */
+export function listDrives(): Drive[] {
+  if (process.platform !== 'win32') return [];
+  const dataDrive = resolve(DATA_DIR).slice(0, 2).toUpperCase();
+  type Disk = { DeviceID: string; DriveType: number; VolumeName: string | null; FreeSpace: number | null };
+  let disks: Disk[] = [];
+  try {
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_LogicalDisk | Select-Object DeviceID,DriveType,VolumeName,FreeSpace | ConvertTo-Json -Compress'], { encoding: 'utf8', timeout: 15000, windowsHide: true });
+    const parsed = JSON.parse(out || '[]');
+    disks = Array.isArray(parsed) ? parsed : [parsed];
+  } catch {
+    // Fall back to the drive letters that exist.
+    for (const l of 'CDEFGHIJKLMNOPQRSTUVWXYZ') if (existsSync(`${l}:/`)) disks.push({ DeviceID: `${l}:`, DriveType: 3, VolumeName: null, FreeSpace: null });
+  }
+  const gb = (n: number | null) => (n == null ? null : Math.round((n / 1073741824) * 10) / 10);
+  const drives: Drive[] = disks
+    .filter((d) => [2, 3, 4].includes(d.DriveType) && existsSync(`${d.DeviceID}/`))
+    .map((d) => {
+      const kind = d.DriveType === 2 ? 'Pen drive' : d.DriveType === 4 ? 'Network' : 'Disk';
+      const sameDisk = d.DeviceID.toUpperCase() === dataDrive;
+      return {
+        folder: join(`${d.DeviceID}/`, 'AWAS-Backup'),
+        label: `${d.DeviceID} ${d.VolumeName ? `(${d.VolumeName}) ` : ''}– ${kind}${sameDisk ? ', same disk as the app' : ''}`,
+        kind,
+        freeGB: gb(d.FreeSpace),
+        sameDisk,
+        recommended: kind === 'Pen drive' || kind === 'Network',
+      };
+    });
+  const od = process.env.OneDrive || process.env.OneDriveConsumer || process.env.OneDriveCommercial;
+  if (od && existsSync(od)) drives.push({ folder: join(od, 'AWAS-Backup'), label: `OneDrive (${od}) – copied to the cloud`, kind: 'OneDrive', freeGB: null, sameDisk: false, recommended: true });
+  const order = { 'Pen drive': 0, OneDrive: 1, Network: 2, Disk: 3 } as const;
+  return drives.sort((a, b) => order[a.kind] - order[b.kind] || Number(a.sameDisk) - Number(b.sameDisk) || a.folder.localeCompare(b.folder));
+}
+
+/** Sets (or clears, with '') the second-copy folder; when set, the latest backup is copied there straight away. */
+export function setCopyFolder(input: string): CopyStatus {
+  const folder = input.trim();
+  if (!folder) {
+    writeCopy({ folder: '' });
+    return readCopy();
+  }
+  if (!isAbsolute(folder)) throw new Error('Enter the full folder path, e.g. E:\\AWAS-Backup or D:\\OneDrive\\AWAS-Backup.');
+  const full = resolve(folder);
+  if (full.toLowerCase().startsWith(resolve(DATA_DIR).toLowerCase())) throw new Error("Choose a folder outside the app's own data folder (ideally a pen drive, another disk or OneDrive).");
+  checkFolder(full);
+  writeCopy({ ...readCopy(), folder: full, lastError: undefined, lastErrorAt: undefined });
+  createBackup('Manual'); // gives the new folder a fresh, complete copy at once
+  return readCopy();
+}
+
+function copyOut(name: string) {
+  const s = readCopy();
+  if (!s.folder) return;
+  try {
+    checkFolder(s.folder);
+    copyFileSync(join(BACKUP_DIR, name), join(s.folder, name));
+    // Keep the same number of automatic backups there as here.
+    readdirSync(s.folder)
+      .filter((f) => isBackupName(f) && f.endsWith('-automatic.zip'))
+      .sort()
+      .reverse()
+      .slice(KEEP_AUTOMATIC)
+      .forEach((f) => unlinkSync(join(s.folder, f)));
+    writeCopy({ ...s, lastCopyAt: new Date().toISOString(), lastCopyName: name, lastError: undefined, lastErrorAt: undefined });
+  } catch (e) {
+    writeCopy({ ...s, lastError: e instanceof Error ? e.message : String(e), lastErrorAt: new Date().toISOString() });
+  }
+}
+
+/** Printed inside every backup ZIP, so whoever holds the file knows how to restore it. */
+const README = `AWAS – Govt Married Accommodation Management System: BACKUP FILE
+-----------------------------------------------------------------
+
+This ZIP holds ALL the data: quarters, applications, allotments, proceedings,
+users and passwords, settings, policies (SRO 308) and every uploaded document.
+Keep it safe (pen drive / another computer / OneDrive). Do not unzip or edit it.
+
+RESTORING ON A NEW COMPUTER
+ 1. Install Node.js (version 22.13 or later) and copy the AWAS software folder.
+ 2. In that folder run:  npm install   then   npm run build   then   npm start
+    (or ask whoever installs it to start AWAS as usual).
+ 3. Open the app in the browser. A new installation shows the "Set up AWAS" screen.
+ 4. Choose  "Restore from Backup"  and select THIS ZIP file.
+ 5. All data, documents, settings AND the same users come back.
+    Sign in with your usual user ID and password (the same as before).
+ 6. In Backup & Restore, set the "Second copy folder" again for this computer.
+ (If AWAS is already in use on that computer: sign in as Administrator ->
+  Backup & Restore -> Choose Backup File... -> select this ZIP -> Restore.)
+
+नए कम्प्यूटर पर वापस लाना (Restore):
+ AWAS इंस्टॉल करें -> ब्राउज़र में खोलें -> "Set up AWAS" स्क्रीन पर
+ "Restore from Backup" -> यह ZIP फ़ाइल चुनें। पूरा डेटा और वही यूज़र वापस आ जाएँगे,
+ पहले वाले यूज़र ID / पासवर्ड से लॉगिन करें।
+`;
 
 function stamp(d = new Date()) {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -49,6 +184,7 @@ export function createBackup(kind: BackupKind): BackupInfo {
   const records = Number((db.prepare('SELECT COUNT(*) AS n FROM records').get() as { n: number }).n);
   const info = { app: 'AWAS', format: 1, kind, createdAt, records, documents: files.length };
   entries.push({ name: 'backup-info.json', data: Buffer.from(JSON.stringify(info, null, 2)) });
+  entries.push({ name: 'README – HOW TO RESTORE.txt', data: Buffer.from(README.replace(/\n/g, '\r\n'), 'utf8') });
 
   // Two backups in the same second get distinct names.
   let d = new Date();
@@ -60,6 +196,7 @@ export function createBackup(kind: BackupKind): BackupInfo {
   const zip = buildZip(entries);
   writeFileSync(join(BACKUP_DIR, name), zip);
   if (kind === 'Automatic') pruneAutomatic();
+  if (kind !== 'Before Restore') copyOut(name);
   return { name, kind, createdAt, size: zip.length, records, documents: files.length };
 }
 

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Save, CheckCircle2, XCircle, AlertTriangle, Eye, Download, FileText, Printer, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Save, CheckCircle2, XCircle, AlertTriangle, Eye, Download, FileText, Printer, X, Undo2 } from 'lucide-react';
 import { QuarterText } from './QuarterViewer';
 import { PriorityChip } from './PriorityControls';
+import { payText } from './PayInfo';
+import { RuleChooser, brief } from './RuleChooser';
 import { api, openUpload, downloadUpload, type Page, type Row } from '../lib/api';
 import { useAuth, useMasters, useToast } from '../lib/context';
 import { printProceedingsDoc, type ProceedingsParts } from '../lib/printProceedings';
@@ -143,13 +145,16 @@ export function ReorderModal({ onClose, onDone }: { onClose: () => void; onDone:
 
 /** Choose which parts of a proceeding to print; appendices are read live from Quarter Allotment and Waiting List. */
 export function PrintProceedingsModal({ row, onClose }: { row: Row; onClose: () => void }) {
-  const [parts, setParts] = useState<ProceedingsParts>({ proceedings: true, appendixA: true, appendixB: true });
+  const rejectedCount = Array.isArray(row.rejections) ? row.rejections.length : 0;
+  const waitingCount = Array.isArray(row.waitingList) ? row.waitingList.length : 0;
+  const [parts, setParts] = useState<ProceedingsParts>({ proceedings: true, appendixA: true, appendixB: true, appendixC: rejectedCount > 0 });
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const opts: [keyof ProceedingsParts, string, string][] = [
     ['proceedings', 'Proceedings', 'Authority, presiding officer, members and decisions'],
     ['appendixA', "Appendix 'A' – Quarter Allotment", 'Allotments in these proceedings, with every detail from each individual application'],
-    ['appendixB', "Appendix 'B' – Waiting List", 'Current waiting list by accn type, with full application details'],
+    ['appendixB', "Appendix 'B' – Waiting List", waitingCount ? `The ${waitingCount} waiting-list applicant(s) selected in these proceedings, with full application details` : 'Whole current waiting list by accn type (none selected in these proceedings), with full application details'],
+    ['appendixC', "Appendix 'C' – Applications Rejected", rejectedCount ? `The ${rejectedCount} rejected application(s) selected in these proceedings, with reason and rule` : 'No rejected applications selected in these proceedings yet'],
   ];
   return (
     <Modal
@@ -191,12 +196,13 @@ export function PrintProceedingsModal({ row, onClose }: { row: Row; onClose: () 
           </label>
         ))}
       </div>
-      <p className="mt-3 text-sm text-slate-600">Appendices are taken from Quarter Allotment and the Waiting List at the time of printing, so they always reflect the latest changes. They print in landscape.</p>
+      <p className="mt-3 text-sm text-slate-600">Tick only the part you want to print each appendix on its own. Details are taken as they stand at the time of printing. Appendices print in landscape.</p>
     </Modal>
   );
 }
 
 type Check = { key: string; label: string; ok: boolean; detail: string; reason: string; rule: string | null };
+
 type Assessment = { policy: { id: number; title: string } | null; checks: Check[]; decision: 'Eligible' | 'Rejected'; reason: string; rule: string | null };
 
 /**
@@ -308,7 +314,7 @@ export function ScrutinyModal({ row, mode, onClose, onDone }: { row: Row; mode: 
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="rounded-lg bg-slate-50 px-4 py-3 text-sm">
           <div className="font-semibold text-slate-900">{row.rank && row.rank !== 'Civilian' ? `${row.rank} ` : ''}{row.name} <span className="font-normal text-slate-600">({row.serviceNo})</span></div>
-          <div className="text-slate-600">{row.applicationNo} · {row.officeName || '—'} · {row.payLevel} · {row.categoryRequested} · {row.applicationGround || 'Regular'}</div>
+          <div className="text-slate-600">{row.applicationNo} · {row.officeName || '—'} · {payText(row)} · {row.categoryRequested} · {row.applicationGround || 'Regular'}</div>
         </div>
         <div className="w-60">
           <Label htmlFor="scr-method">Scrutiny Mode</Label>
@@ -344,7 +350,7 @@ export function ScrutinyModal({ row, mode, onClose, onDone }: { row: Row; mode: 
                       <div className={c.ok ? 'font-medium text-slate-900' : 'font-semibold text-red-700'}>{c.label}</div>
                       <div className="text-xs text-slate-600">{c.detail}</div>
                     </td>
-                    <td className="py-2 pr-3 text-xs text-slate-600">{c.rule ? c.rule : <span className="text-amber-700">No matching rule found in the policy</span>}</td>
+                    <td className="py-2 pr-3 text-xs text-slate-600" title={c.rule ?? undefined}>{c.rule ? brief(c.rule, 160) : <span className="text-amber-700">No matching rule found in the policy</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -391,16 +397,7 @@ export function ScrutinyModal({ row, mode, onClose, onDone }: { row: Row; mode: 
             {!policy ? (
               <p className="text-sm text-slate-500">Select an authority to see its rules.</p>
             ) : (
-              <ul className="max-h-64 space-y-1 overflow-y-auto pr-1">
-                {rules.map((r) => (
-                  <li key={r}>
-                    <label className={`flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-brand-50 ${chosen.includes(r) ? 'bg-brand-50' : ''}`}>
-                      <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-brand-700" checked={chosen.includes(r)} onChange={() => toggle(r)} />
-                      <span>{r}</span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
+              <RuleChooser rules={rules} paras={Array.isArray(policy.paras) && policy.paras.length === rules.length ? policy.paras : undefined} chosen={chosen} onToggle={toggle} />
             )}
           </div>
         </div>
@@ -978,6 +975,75 @@ export function PrintOrderModal({ row, onClose, kind = 'allotment' }: { row: Row
 }
 
 /** Record the take-over position of an allotment: occupied, deferment granted, or not taken over. */
+/**
+ * Return the application of a wrongly made allotment: the allotment is cancelled (the quarter becomes
+ * vacant again) and the application goes back to the waiting list to be allotted afresh, or back to
+ * Application Scrutiny to be checked again.
+ */
+export function ReturnAllotmentModal({ row, onClose, onDone }: { row: Row; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [to, setTo] = useState<'waiting' | 'scrutiny'>('waiting');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    if (!reason.trim()) return setError('Give the reason for returning the application (e.g. allotted wrong quarter / wrong person).');
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/c/allotments/${row.id}`, {
+        method: 'PUT',
+        body: { status: 'Cancelled', cancelReason: `Wrongly allotted – application returned to ${to === 'waiting' ? 'waiting list' : 'Application Scrutiny'}: ${reason.trim()}`, returnedOn: new Date().toISOString().slice(0, 10) },
+      });
+      if (to === 'scrutiny' && row.applicationNo) {
+        const page = await api<Page>('/c/applications', { query: { applicationNo: row.applicationNo, pageSize: 'all' } });
+        const app = page.rows.find((a) => a.applicationNo === row.applicationNo);
+        if (app) await api(`/c/applications/${app.id}`, { method: 'PUT', body: { status: 'Scrutiny', statusRemarks: `Returned from allotment ${row.orderNo}: ${reason.trim()}` } });
+      }
+      toast.success(`${row.orderNo} cancelled. ${row.quarterNo} is vacant again and ${row.applicationNo || 'the application'} is back in ${to === 'waiting' ? 'the waiting list (Quarter Allotment)' : 'Application Scrutiny'}.`);
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Return Application – Wrongly Allotted"
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="danger" icon={Undo2} loading={busy} onClick={submit}>Return Application</Button>
+        </>
+      }
+    >
+      <div className="mb-4 rounded-lg bg-slate-50 px-4 py-3 text-sm">
+        <div className="font-semibold text-slate-900">{row.rank && row.rank !== 'Civilian' ? `${row.rank} ` : ''}{row.allotteeName} <span className="font-normal text-slate-600">({row.serviceNo})</span></div>
+        <div className="text-slate-600">Order {row.orderNo} · {row.quarterNo} ({row.category}) · Application {row.applicationNo || '—'}</div>
+      </div>
+      <p className="mb-3 text-sm text-slate-700">
+        The allotment order will be <b>cancelled</b> and <b>{row.quarterNo}</b> will be <b>vacant</b> again. The order stays on record as Cancelled with your reason.
+      </p>
+      <Label>Return the application to</Label>
+      <div className="mb-3 space-y-1.5" role="radiogroup">
+        {([['waiting', 'Waiting list – allot again in Quarter Allotment', 'Keeps the scrutiny decision; the applicant keeps their seniority.'], ['scrutiny', 'Application Scrutiny – check the application again', 'The application goes back to Pending Scrutiny to be accepted or rejected afresh.']] as const).map(([v, l, h]) => (
+          <label key={v} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${to === v ? 'border-brand-400 bg-brand-50' : 'border-slate-200'}`}>
+            <input type="radio" name="return-to" className="mt-0.5 size-4 accent-brand-700" checked={to === v} onChange={() => setTo(v)} />
+            <span><b>{l}</b><span className="block text-xs text-slate-600">{h}</span></span>
+          </label>
+        ))}
+      </div>
+      <Label htmlFor="ret-reason" required>Reason</Label>
+      <textarea id="ret-reason" className="input" rows={2} placeholder="e.g. Allotted wrong type of quarter / allotted to wrong applicant" value={reason} onChange={(e) => (setReason(e.target.value), setError(''))} />
+      {error && <p role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+    </Modal>
+  );
+}
+
 export function OccupationModal({ row, mode, onClose, onDone }: { row: Row; mode: 'occupied' | 'defer' | 'notTaken'; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const today = new Date().toISOString().slice(0, 10);

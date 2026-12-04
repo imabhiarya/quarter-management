@@ -37,7 +37,7 @@ export const PAGE_BREAK = '<!--page-break-->';
 const PLAIN_CSS = `.sheet *{color:#000 !important;background:transparent !important;box-shadow:none !important}
   .sheet th,.sheet td{border-color:#000 !important} .sheet hr{border-color:#000 !important}
   .sheet header{border-bottom-color:#000 !important} .sheet h4{border-left-color:#000 !important}
-  .sheet th{font-weight:700 !important}`;
+  .sheet th,.sheet td.l,.sheet .f{font-weight:700 !important}`;
 
 /**
  * Opens a print preview window with a bar to choose Portrait / Landscape, then Print.

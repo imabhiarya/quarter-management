@@ -151,6 +151,18 @@ export function notifications() {
       });
     }
   }
+  // Audit / RTI / grievance replies due within a week, or overdue.
+  for (const a of all('audits')) {
+    if (!['Pending', 'Under Process'].includes(a.status) || !a.dueDate || a.dueDate > addDays(today, 7)) continue;
+    const days = daysBetween(today, a.dueDate);
+    items.push({
+      id: `audit-${a.id}`,
+      title: `${a.refType} reply ${days < 0 ? 'overdue' : 'due'}: ${a.auditNo}`,
+      detail: `${a.subject ?? ''}`.slice(0, 60) + ` · ${days < 0 ? `${-days} days overdue` : days === 0 ? 'due today' : `in ${days} days`}`,
+      link: '/audit',
+      tone: days < 0 ? 'danger' : 'warn',
+    });
+  }
   const scrutiny = all('applications').filter((a) => a.status === 'Pending').length;
   if (scrutiny) items.push({ id: 'apps', title: `${scrutiny} application(s) awaiting scrutiny`, detail: 'Open Application Scrutiny', link: '/application-scrutiny', tone: 'info' });
   const pendingTakeover = all('allotments')

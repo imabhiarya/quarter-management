@@ -46,11 +46,10 @@ export function yearOptions(back = 6, ahead = 1): string[] {
 
 export const MONTH_OPTIONS = MONTH_FULL.map((label, i) => ({ value: String(i + 1).padStart(2, '0'), label }));
 
-/** Pay level → entitled accommodation type. */
-export function entitlementFor(payLevel?: string): string {
-  const n = Number(String(payLevel ?? '').replace(/\D/g, ''));
-  if (!n) return '';
-  return n <= 5 ? 'Type I' : n <= 9 ? 'Type II' : n <= 12 ? 'Type III' : 'Type IV';
-}
+
+export { gradePayFor } from './entitlement';
+
+/** "₹4,200" style label for a grade pay; blank stays blank. */
+export const fmtGradePay = (g: unknown) => (g === undefined || g === null || g === '' ? '' : `₹${Number(g).toLocaleString('en-IN')}`);
 
 export const pad2 = (n: number) => String(n).padStart(2, '0');

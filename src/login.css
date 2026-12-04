@@ -619,3 +619,24 @@
 @media (max-width: 1500px) { .aw-house { display: none; } }
 @media (max-width: 1750px) { .aw-house { display: none; } }
 
+
+/* Sign up, forgot password and first-run setup */
+.aw-msg.ok { background: #e3f7ea; color: #14532d; align-items: flex-start; }
+.aw-msg.info { align-items: flex-start; font-weight: 500; font-size: 13.5px; }
+.aw-msg svg { flex-shrink: 0; margin-top: 1px; }
+.aw-alt { margin: -2px 0 0; text-align: center; font-size: 14px; color: #6b4a55; }
+.aw-alt .aw-link { display: inline-flex; align-items: center; gap: 4px; }
+.aw-select select { width: 100%; height: 56px; padding: 20px 14px 4px 48px; border: 1.5px solid #e3cfd6; border-radius: 14px; outline: none; font-size: 15px; color: #2a0612; background: #fff; cursor: pointer; }
+.aw-select select:focus { border-color: var(--m3); box-shadow: 0 0 0 4px rgba(135, 20, 58, 0.12); }
+.aw-select label { top: 14px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--m3); }
+.aw-card form.aw-scroll { max-height: min(58vh, 560px); overflow-y: auto; scrollbar-width: thin; }
+.aw-question { display: flex; gap: 8px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; font-size: 15px; font-weight: 700; color: #2a0612; background: #fbeef2; border: 1px solid #f1d6de; }
+.aw-question svg { flex-shrink: 0; color: var(--m3); margin-top: 2px; }
+.aw-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 12px 26px 0; padding: 4px; border-radius: 14px; background: #fbeef2; }
+.aw-tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 6px; border: 0; border-radius: 10px; font-size: 13.5px; font-weight: 700; color: #6b4a55; background: none; cursor: pointer; }
+.aw-tabs button.on { color: #fff; background: linear-gradient(135deg, var(--rose), var(--m3)); box-shadow: 0 6px 14px rgba(111, 15, 47, 0.3); }
+.aw-file { display: flex; align-items: center; gap: 12px; width: 100%; padding: 16px; border: 2px dashed #e3cfd6; border-radius: 14px; background: #fffafb; color: var(--m3); cursor: pointer; text-align: left; }
+.aw-file:hover { border-color: var(--m3); background: #fff; }
+.aw-file span { display: flex; flex-direction: column; color: #2a0612; overflow: hidden; }
+.aw-file b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aw-file small { font-size: 12.5px; color: #7b5a64; }
