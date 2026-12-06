@@ -67,7 +67,7 @@ export async function printApplication(values: Values, docs: Doc[], appNo: strin
   ${grid([["Individual's Appl. No.", values.indApplicationNo], ["Individual's Appl. Date", values.indApplicationDate, true], ['Date of Receipt', values.receivedDate, true], ['Letter No.', values.forwardingLetterNo], ['Letter Date', values.forwardingLetterDate, true], ['Forwarded By', values.forwardedBy]])}
 
   <h3>1. Service &amp; Personal Details</h3>
-  ${grid([['Service No.', values.serviceNo], ['Rank', values.rank], ['Trade', values.trade], ['Name', values.name], ['Mobile No.', values.mobile], ['Email ID', values.email], ['Marital Status', values.maritalStatus], ['Name of Spouse', values.spouseName], ['No. of Children', values.noOfChildren], ["Father's Name", values.fatherName], ["Mother's Name", values.motherName]])}
+  ${grid([['Service No.', values.serviceNo], ['Name', values.name], ['Rank', values.rank], ['Trade', values.trade], ['Mobile No.', values.mobile], ['Email ID', values.email], ['Marital Status', values.maritalStatus], ['Name of Spouse', values.spouseName], ['No. of Children', values.noOfChildren], ["Father's Name", values.fatherName], ["Mother's Name", values.motherName]])}
 
   <h3>2. Posting &amp; Service Details</h3>
   ${grid([['Office Name', values.officeName], ['Station', values.station], ['Sub Division', values.subDivision], ['Joined Station', values.dateOfJoiningStation, true], ['Date of Birth', values.dateOfBirth, true], ['Date of Enrolment', values.dateOfEnrolment, true], ['Date of Retirement', values.dateOfRetirement, true]])}
@@ -76,7 +76,7 @@ export async function printApplication(values: Values, docs: Doc[], appNo: strin
   ${grid([['Pay Level', values.payLevel], ['Grade Pay (₹)', values.gradePay], ['Pay Cell', values.payCell], ['Basic Pay (₹)', values.basicPay], ['Paying Authority', values.payingAuthority], ['Entitlement', values.entitlement], ['Accn Requested', values.categoryRequested], ['Location', values.locationRequested], ['Accn Pool', values.accnPool], ['Application Ground', values.applicationGround]])}
 
   <h3>4. Previous Accommodation (if any)</h3>
-  ${grid([['Quarter No.', values.prevQuarterNo], ['Category', values.prevCategory], ['Station', values.prevStation], ['From', values.prevFrom, true], ['To', values.prevTo, true], ['Reason for Vacation', values.prevReason]])}
+  ${grid([['Quarter No.', values.prevQuarterNo], ['Category', values.prevCategory], ['Location', values.prevStation], ['From', values.prevFrom, true], ['To', values.prevTo, true], ['Reason for Vacation', values.prevReason]])}
   <table><tr><td class="l">Present Location / Address</td><td>${v(values.prevLocation)}</td></tr></table>
 
   <h3>5. Ex-Service Man Details — ${ex ? 'Yes' : 'No'}</h3>
@@ -141,10 +141,10 @@ export async function printBlankApplication(masters: Record<string, string[]>) {
   ${authorityBlock(c)}
   <h1>APPLICATION FOR GOVERNMENT MARRIED ACCOMMODATION</h1>
   <p class="note">Fill in BLOCK LETTERS. Tick (✓) the applicable boxes. Enclose self-attested copies of the documents listed in Part 7 and submit through proper channel.</p>
-  <table class="opts"><tr><td class="l">Application Type</td><td>${boxes(['Fresh', 'Change of Accn'])} &nbsp;&nbsp; <i>If change, reason:</i> ${boxes(m('changeReasons', ['Promotion', 'Accn Under Repair', 'Other']))}</td></tr></table>
+  <table class="opts"><tr><td class="l">Application Type</td><td>${boxes(['Fresh', 'Change of Accn', 'Mutual Exchange'])} &nbsp;&nbsp; <i>If change, reason:</i> ${boxes(m('changeReasons', ['Promotion', 'Accn Under Repair', 'Other']))}</td></tr></table>
 
   <h3>1. Service &amp; Personal Details</h3>
-  ${blankGrid(['Service No.', 'Rank', 'Trade', 'Name', 'Mobile No.', 'Email ID'])}
+  ${blankGrid(['Service No.', 'Name', 'Rank', 'Trade', 'Mobile No.', 'Email ID'])}
   <table class="opts"><tr><td class="l">Marital Status</td><td>${boxes(m('maritalStatuses', ['Married', 'Unmarried', 'Widow / Widower', 'Divorced', 'Separated']))}</td></tr></table>
   ${blankGrid(['If Married, Name of Spouse', "Father's Name", "Mother's Name", 'No. of Children'])}
 
@@ -160,7 +160,7 @@ export async function printBlankApplication(masters: Record<string, string[]>) {
   </table>
 
   <h3>4. Previous Accommodation (if any)</h3>
-  ${blankGrid(['Quarter No.', 'Category', 'Station', 'From', 'To', 'Reason for Vacation'])}
+  ${blankGrid(['Quarter No.', 'Category', 'Location', 'From', 'To', 'Reason for Vacation'])}
   <table class="fill"><tr>${fillLine('Present Location / Address', 3)}</tr><tr><td colspan="3"><span class="f"><i></i></span></td></tr></table>
 
   <h3>5. Ex-Service Man Details — ${boxes(['Yes', 'No'])}</h3>
@@ -215,7 +215,7 @@ export async function printUndertaking() {
   <div class="sub">(To be furnished by the allottee before taking over Government Married Accommodation)</div>
 
   <table class="fill">
-    <tr>${line('Service No.')}${line('Rank')}${line('Name')}</tr>
+    <tr>${line('Service No.')}${line('Name')}${line('Rank')}</tr>
     <tr>${line('Trade')}${line('Office / Unit', 2)}</tr>
     <tr>${line('Entitled Type of Accn')}${line('Quarter No. Allotted')}${line('Type of Quarter')}</tr>
     <tr>${line('Location / Block', 2)}${line('Allotment Order No. & Date')}</tr>
@@ -238,7 +238,7 @@ export async function printUndertaking() {
 
   <div class="w">
     ${[1, 2].map((n) => `<div><h4>Witness No. ${n}</h4>
-      <table class="fill"><tr>${line('Signature', 3)}</tr><tr>${line('Name', 3)}</tr><tr>${line('Service No. & Rank', 3)}</tr><tr>${line('Office / Unit', 3)}</tr></table></div>`).join('')}
+      <table class="fill"><tr>${line('Signature', 3)}</tr><tr>${line('Service No.', 3)}</tr><tr>${line('Name', 3)}</tr><tr>${line('Rank', 3)}</tr><tr>${line('Office / Unit', 3)}</tr></table></div>`).join('')}
   </div>
 
   <div class="cs"><h4>COUNTERSIGNED</h4>

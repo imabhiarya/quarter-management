@@ -83,7 +83,7 @@ export function PageHeader({ icon: Icon, title, subtitle, actions }: { icon: Luc
         <Icon className="size-10 shrink-0 text-brand-700 sm:size-12" strokeWidth={1.75} />
         <div className="min-w-0">
           <h1 className="text-2xl leading-tight font-bold text-brand-700 sm:text-[28px]">{title}</h1>
-          {subtitle && <p className="text-[15px] text-slate-700">{subtitle}</p>}
+          {subtitle && <p className="text-[19px] text-slate-700">{subtitle}</p>}
         </div>
       </div>
       {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
@@ -112,17 +112,17 @@ export function StatCard({ icon: Icon, label, value, tone, loading, small, to, o
 }) {
   const body = (
     <>
-      <Icon className="size-11 shrink-0 text-[var(--ic)]" strokeWidth={1.75} />
+      <Icon className="size-9 shrink-0 text-[var(--ic)]" strokeWidth={1.75} />
       <div className="min-w-0 flex-1">
-        <div className="text-[15px] font-semibold text-slate-800">{label}</div>
-        <div className={cx('font-bold text-slate-900 tabular-nums', small ? 'text-lg leading-7' : 'text-3xl')}>
+        <div className="text-[19px] font-semibold text-slate-800">{label}</div>
+        <div className={cx('font-bold text-slate-900 tabular-nums', small ? 'text-lg leading-7' : 'text-2xl')}>
           {loading ? <span className="inline-block h-7 w-14 animate-pulse rounded bg-black/10 align-middle" /> : value}
         </div>
       </div>
       {(to || onClick) && <ChevronRight className="size-5 shrink-0 text-slate-400 transition group-hover:translate-x-1 group-hover:text-[var(--ic)]" />}
     </>
   );
-  const clickable = 'group flex w-full items-center gap-4 rounded-xl border bg-gradient-to-br px-5 py-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-500/50 focus-visible:outline-none';
+  const clickable = 'group flex w-full items-center gap-4 rounded-xl border bg-gradient-to-br px-4 py-2 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-500/50 focus-visible:outline-none';
   if (onClick)
     return (
       <button type="button" onClick={onClick} aria-pressed={active} title={`Show ${label}`} className={cx(clickable, STAT_TONES[tone], active && 'ring-2 ring-[var(--ic)] ring-offset-2')}>
@@ -147,7 +147,7 @@ export function StatCard({ icon: Icon, label, value, tone, loading, small, to, o
     <div className={cx('flex items-center gap-4 rounded-xl border bg-gradient-to-br px-5 py-4 shadow-sm', STAT_TONES[tone])}>
       <Icon className="size-11 shrink-0 text-[var(--ic)]" strokeWidth={1.75} />
       <div className="min-w-0">
-        <div className="text-[15px] font-semibold text-slate-800">{label}</div>
+        <div className="text-[19px] font-semibold text-slate-800">{label}</div>
         <div className={cx('font-bold text-slate-900 tabular-nums', small ? 'text-lg leading-7' : 'text-3xl')}>
           {loading ? <span className="inline-block h-7 w-14 animate-pulse rounded bg-black/10 align-middle" /> : value}
         </div>
@@ -223,7 +223,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             </>
           }
         >
-          <div className="text-[15px] text-slate-700">{state.message}</div>
+          <div className="text-[19px] text-slate-700">{state.message}</div>
         </Modal>
       )}
     </ConfirmCtx.Provider>
@@ -245,7 +245,7 @@ export function Pagination({ page, pageSize, total, onPage, noun = 'entries' }: 
   }
   const btn = 'inline-grid h-9 min-w-9 place-items-center rounded-md border border-slate-300 bg-white px-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-40';
   return (
-    <div className="no-print flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+    <div className="no-print sticky left-0 flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
       <p className="text-sm text-slate-700">
         Showing <b>{from}</b>–<b>{to}</b> of <b>{total}</b> {noun}
       </p>
@@ -294,7 +294,7 @@ export function DataTable<T extends { id: number }>({
   const someTicked = ticks && rows.some((r) => checked!.has(r.id));
   const span = columns.length + 2 + (ticks ? 1 : 0);
   return (
-    <div className="overflow-x-auto">
+    <div className="min-h-[200px] w-full flex-1 overflow-auto">
       <table className="data-table">
         <thead>
           <tr>
@@ -379,20 +379,84 @@ export function Label({ children, required, htmlFor }: { children: ReactNode; re
   );
 }
 
+/**
+ * Dropdown that can be searched: type part of an option and the list narrows down.
+ * Used for every select in the app, so filters and forms behave the same on every page.
+ */
 export function Select({ value, onChange, options, placeholder, id, disabled, invalid }: {
   value: string; onChange: (v: string) => void; options: (string | { value: string; label: string })[]; placeholder?: string; id?: string; disabled?: boolean; invalid?: boolean;
 }) {
+  const items = options.map((o) => (typeof o === 'string' ? { value: o, label: o } : o));
+  const current = items.find((o) => o.value === (value ?? ''));
+  const label = current?.label ?? (value ? String(value) : '');
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  const needle = query.trim().toLowerCase();
+  const matches = items.filter((o) => !needle || o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle)).slice(0, 200);
+  // The placeholder ("All …", "Select …") stays at the top as the way to clear the choice.
+  const clearRow = placeholder !== undefined && !needle ? [{ value: '', label: placeholder }] : [];
+  const shown = [...clearRow, ...matches];
+
+  const pick = (v: string) => {
+    onChange(v);
+    setOpen(false);
+    setQuery('');
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) (setOpen(false), setQuery(''));
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+
+  useEffect(() => setActive(0), [query, open]);
+
   return (
-    <select id={id} className={cx('input', invalid && 'invalid')} value={value ?? ''} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
-      {placeholder !== undefined && <option value="">{placeholder}</option>}
-      {options.map((o) => {
-        const v = typeof o === 'string' ? o : o.value;
-        return (
-          <option key={v} value={v}>
-            {typeof o === 'string' ? o : o.label}
-          </option>
-        );
-      })}
-    </select>
+    <div ref={boxRef} className="relative">
+      <input
+        id={id}
+        className={cx('input pr-9', invalid && 'invalid')}
+        disabled={disabled}
+        role="combobox"
+        aria-expanded={open}
+        autoComplete="off"
+        placeholder={placeholder ?? 'Select…'}
+        value={open ? query : label}
+        onFocus={(e) => (setOpen(true), setQuery(''), e.currentTarget.select())}
+        onChange={(e) => (setQuery(e.target.value), setOpen(true))}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowDown' || e.key === 'Enter')) return setOpen(true);
+          if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, shown.length - 1)); }
+          if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
+          if (e.key === 'Enter' && open) { e.preventDefault(); if (shown[active]) pick(shown[active].value); }
+          if (e.key === 'Escape') { setOpen(false); setQuery(''); }
+        }}
+      />
+      <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-slate-400">▾</span>
+      {open && !disabled && (
+        <ul role="listbox" className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg">
+          {shown.length === 0 && <li className="px-3 py-2 text-slate-500">No match</li>}
+          {shown.map((o, i) => (
+            <li key={o.value || '__none'} role="option" aria-selected={o.value === (value ?? '')}>
+              <button
+                type="button"
+                className={cx('w-full px-3 py-1.5 text-left hover:bg-brand-50', (i === active || o.value === (value ?? '')) && 'bg-brand-50 font-medium', !o.value && 'text-slate-500')}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => pick(o.value)}
+              >
+                {o.label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

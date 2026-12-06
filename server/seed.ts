@@ -13,6 +13,8 @@ export const MASTERS: Record<string, string[]> = {
   payCells: Array.from({ length: 20 }, (_, i) => String(i + 1)),
   payingAuthorities: ['AO GE Shillong'],
   auditTypes: ['RTI', 'FS', 'Audit', 'CP GRAM', 'Other'],
+  auditInternalOffices: ['Internal Audit Cell', 'Accounts Section', 'Establishment Section', 'Administration Section', 'Welfare / Estate Section'],
+  auditExternalOffices: ['CDA Audit Party', 'CPIO / Appellate Authority', 'DPG (CP GRAM)', 'Office of the CAG', 'Other'],
   maritalStatuses: ['Married', 'Unmarried', 'Widow / Widower', 'Divorced', 'Separated'],
   gradePays: ['1300', '1400', '1600', '1650', '1800', '1900', '2000', '2400', '2800', '4200', '4600', '4800', '5400', '6600', '7600', '8700', '8900', '10000'],
   vacationReasons: ['Transfer', 'Posting Out', 'Retirement', 'Own Accommodation', 'Change of Accommodation', 'Death', 'Other'],

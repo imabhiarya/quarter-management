@@ -65,7 +65,7 @@ function Notifications() {
       >
         <Bell className={cx('size-5', items.length > 0 && 'origin-top animate-[wiggle_1.2s_ease-in-out_2]')} />
         {items.length > 0 && (
-          <span className="absolute -top-1 -right-1 grid size-5 place-items-center rounded-full bg-gradient-to-br from-amber-400 to-red-500 text-[11px] font-bold ring-2 ring-brand-900">{items.length > 9 ? '9+' : items.length}</span>
+          <span className="absolute -top-1 -right-1 grid size-5 place-items-center rounded-full bg-gradient-to-br from-amber-400 to-red-500 text-[14px] font-bold ring-2 ring-brand-900">{items.length > 9 ? '9+' : items.length}</span>
         )}
       </button>
       {open && (
@@ -222,8 +222,8 @@ function UserMenu() {
             <span className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full bg-emerald-400 ring-2 ring-brand-900" title="Online" />
           </span>
           <span className="hidden flex-col items-start leading-tight sm:flex">
-            <span className="text-[15px] font-semibold">{user?.fullName}</span>
-            <span className="bg-gradient-to-r from-amber-300 via-pink-300 to-cyan-300 bg-clip-text text-[11px] font-semibold tracking-wider text-transparent uppercase">
+            <span className="text-[19px] font-semibold">{user?.fullName}</span>
+            <span className="bg-gradient-to-r from-amber-300 via-pink-300 to-cyan-300 bg-clip-text text-[14px] font-semibold tracking-wider text-transparent uppercase">
               {user?.role}
             </span>
           </span>
@@ -237,7 +237,7 @@ function UserMenu() {
             <div className="min-w-0">
               <div className="truncate font-semibold drop-shadow-sm">{user?.fullName}</div>
               <div className="truncate text-xs text-white/90">@{user?.username}</div>
-              <span className="mt-1 inline-block rounded-full bg-white/25 px-2 py-0.5 text-[10px] font-semibold tracking-wider uppercase">{user?.role}</span>
+              <span className="mt-1 inline-block rounded-full bg-white/25 px-2 py-0.5 text-[13.5px] font-semibold tracking-wider uppercase">{user?.role}</span>
             </div>
           </div>
           <div className="p-2">
@@ -248,7 +248,7 @@ function UserMenu() {
             <button role="menuitem" className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-violet-50" onClick={() => (setSq(true), setOpen(false))}>
               <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 text-white"><ShieldQuestion className="size-4" /></span>
               <span className="flex-1 text-left">Security question</span>
-              {!user?.hasSecurityQuestion && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Not set</span>}
+              {!user?.hasSecurityQuestion && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[13.5px] font-semibold text-amber-800">Not set</span>}
             </button>
             <button role="menuitem" className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-red-700 hover:bg-red-50" onClick={logout}>
               <span className="grid size-8 place-items-center rounded-lg bg-gradient-to-br from-orange-500 to-pink-600 text-white"><LogOut className="size-4" /></span>
@@ -272,16 +272,17 @@ export function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   // Organisation under the system name, from Settings → System Configuration (e.g. "CWE Shillong").
   const [officeLine, setOfficeLine] = useState('');
+  const [brand, setBrand] = useState({ appName: 'AWAS', appTagline: 'Accommodation', appTitle: 'Govt Married Accommodation Management System' });
   useEffect(() => {
-    api<{ organisation: string; theme?: string; themeMotion?: boolean }>('/public-info')
-      .then((c) => (setOfficeLine(c.organisation ?? ''), applyTheme(c.theme, c.themeMotion)))
+    api<{ organisation: string; appName?: string; appTagline?: string; appTitle?: string; theme?: string; themeMotion?: boolean }>('/public-info')
+      .then((c) => (setOfficeLine(c.organisation ?? ''), setBrand({ appName: c.appName || 'AWAS', appTagline: c.appTagline ?? '', appTitle: c.appTitle || 'Govt Married Accommodation Management System' }), applyTheme(c.theme, c.themeMotion)))
       .catch(() => {});
   }, [pathname]);
   useEffect(() => setNavOpen(false), [pathname]);
 
   return (
-    <div className="app-shell min-h-screen bg-slate-50">
-      <header className="app-header no-print sticky top-0 z-30 flex h-[88px] items-center gap-3 overflow-visible bg-[linear-gradient(110deg,#3b0617_0%,#6b0d2e_35%,#7a1040_60%,#4c1d5e_100%)] px-3 text-white shadow-lg shadow-brand-900/30 sm:px-5">
+    <div className="app-shell grid h-screen grid-cols-[minmax(0,1fr)] grid-rows-[88px_minmax(0,1fr)] overflow-hidden bg-slate-50">
+      <header className="app-header no-print relative z-30 flex h-[88px] shrink-0 items-center gap-3 overflow-visible bg-[linear-gradient(110deg,#3b0617_0%,#6b0d2e_35%,#7a1040_60%,#4c1d5e_100%)] px-3 text-white shadow-lg shadow-brand-900/30 sm:px-5">
         {/* Soft colour glows behind the bar */}
         <span aria-hidden className="app-glow pointer-events-none absolute inset-0 overflow-hidden">
           <span className="absolute -top-16 left-24 size-48 rounded-full bg-pink-500/25 blur-3xl" />
@@ -299,15 +300,15 @@ export function Layout({ children }: { children: ReactNode }) {
             <House className="size-7" strokeWidth={2.4} />
           </span>
           <span className="flex flex-col leading-none">
-            <span className="app-logo-text bg-[linear-gradient(90deg,#fff,#fde68a,#fbcfe8)] bg-clip-text text-[28px] font-extrabold tracking-wider text-transparent sm:text-[30px]">AWAS</span>
-            <span className="mt-1 hidden text-[9px] font-semibold tracking-[0.25em] text-white/60 uppercase sm:block">Accommodation</span>
+            <span className="app-logo-text bg-[linear-gradient(90deg,#fff,#fde68a,#fbcfe8)] bg-clip-text text-[28px] font-extrabold tracking-wider text-transparent sm:text-[30px]">{brand.appName}</span>
+            <span className="mt-1 hidden text-[12.5px] font-semibold tracking-[0.25em] text-white/60 uppercase sm:block">{brand.appTagline}</span>
           </span>
         </Link>
         <span className="relative mx-2 hidden h-10 w-px bg-gradient-to-b from-transparent via-white/50 to-transparent md:block" />
         <span className="relative hidden min-w-0 flex-col gap-1 leading-tight md:flex">
-          <span className="line-clamp-2 text-[15px] leading-tight font-bold tracking-wide uppercase lg:text-base xl:line-clamp-1 xl:text-[22px] xl:tracking-wider 2xl:text-[25px]" title="Govt Married Accommodation Management System">Govt Married Accommodation Management System</span>
+          <span className="line-clamp-2 text-[19px] leading-tight font-bold tracking-wide uppercase lg:text-base xl:line-clamp-1 xl:text-[22px] xl:tracking-wider 2xl:text-[25px]" title={brand.appTitle}>{brand.appTitle}</span>
           {officeLine && (
-            <span className="inline-flex w-fit max-w-full items-center gap-1.5 truncate rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-white/90 ring-1 ring-white/20 backdrop-blur xl:text-[13px]">
+            <span className="inline-flex w-fit max-w-full items-center gap-1.5 truncate rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-medium text-white/90 ring-1 ring-white/20 backdrop-blur xl:text-[16px]">
               <MapPin className="size-3.5 shrink-0 text-amber-300" />
               <span className="truncate">{officeLine}</span>
             </span>
@@ -333,9 +334,10 @@ export function Layout({ children }: { children: ReactNode }) {
 
       <div className="flex">
         {navOpen && <div className="no-print fixed inset-0 z-30 bg-black/40 lg:hidden" onClick={() => setNavOpen(false)} />}
+        <div className="flex min-h-0 w-full min-w-0 flex-1">
         <aside
           className={cx(
-            'app-sidebar no-print fixed inset-y-0 left-0 z-40 w-72 shrink-0 overflow-y-auto border-r border-white/60 bg-[linear-gradient(180deg,#fff7fa_0%,#fbf1ff_45%,#eef6ff_100%)] pt-2 pb-6 shadow-[4px_0_24px_-12px_rgba(111,15,47,0.25)] transition-transform lg:sticky lg:top-[88px] lg:z-10 lg:h-[calc(100vh-88px)] lg:translate-x-0',
+            'app-sidebar no-print fixed inset-y-0 left-0 z-40 w-80 shrink-0 overflow-auto border-r border-white/60 bg-[linear-gradient(180deg,#fff7fa_0%,#fbf1ff_45%,#eef6ff_100%)] pt-2 pb-6 shadow-[4px_0_24px_-12px_rgba(111,15,47,0.25)] transition-transform lg:static lg:z-10 lg:h-auto lg:self-stretch lg:translate-x-0',
             navOpen ? 'translate-x-0' : '-translate-x-full',
           )}
         >
@@ -343,7 +345,8 @@ export function Layout({ children }: { children: ReactNode }) {
             <span className="font-bold text-brand-700">Menu</span>
             <button aria-label="Close menu" onClick={() => setNavOpen(false)}><X className="size-5" /></button>
           </div>
-          <nav className="px-3">
+          {/* Wide enough for the longest tab name: the menu scrolls sideways instead of cutting names short. */}
+          <nav className="min-w-max px-3">
             {NAV.filter((n) => !['/settings', '/backup'].includes(n.to) || isAdmin).map(({ to, label, icon: Icon, section, c }, i, list) => (
               <div key={to}>
                 {section !== list[i - 1]?.section && (
@@ -358,13 +361,14 @@ export function Layout({ children }: { children: ReactNode }) {
                   <span className="side-ico">
                     <Icon className="size-[18px]" strokeWidth={2.2} />
                   </span>
-                  <span className="truncate">{label}</span>
+                  <span className="whitespace-nowrap">{label}</span>
                 </NavLink>
               </div>
             ))}
           </nav>
         </aside>
-        <main className="min-w-0 flex-1 p-3 sm:p-5">{children}</main>
+        <main className="min-h-0 min-w-0 flex-1 overflow-hidden p-2 sm:p-3 flex flex-col"><div className="page-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">{children}</div></main>
+        </div>
       </div>
     </div>
   );

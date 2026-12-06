@@ -175,7 +175,7 @@ function MasterData() {
             <li key={k}>
               <button
                 onClick={() => setKey(k)}
-                className={cx('flex w-full items-center justify-between border-b border-slate-100 px-4 py-2.5 text-left text-[15px]', key === k ? 'bg-brand-700 font-semibold text-white' : 'hover:bg-brand-50')}
+                className={cx('flex w-full items-center justify-between border-b border-slate-100 px-4 py-2.5 text-left text-[19px]', key === k ? 'bg-brand-700 font-semibold text-white' : 'hover:bg-brand-50')}
               >
                 {MASTER_LABELS[k]}
                 <span className={cx('rounded-full px-2 text-xs', key === k ? 'bg-white/20' : 'bg-slate-100 text-slate-600')}>{masters[k]?.length ?? 0}</span>
@@ -426,6 +426,9 @@ function OfficeEmail() {
 }
 
 const CONFIG_FIELDS: { key: string; label: string; type?: string; hint?: string; options?: [string, string][] }[] = [
+  { key: 'appName', label: 'Application Name (header)', hint: 'Shown large at the top left, e.g. AWAS.' },
+  { key: 'appTagline', label: 'Application Tagline (under the name)', hint: 'Small text under the name, e.g. Accommodation. Leave blank to hide the tagline.' },
+  { key: 'appTitle', label: 'Application Title (header)', hint: 'Full name shown next to the name, e.g. Govt Married Accommodation Management System.' },
   { key: 'organisation', label: 'Organisation', hint: 'Printed on the letterhead of orders and proceedings.' },
   { key: 'office', label: 'Office' },
   { key: 'address', label: 'Address' },
@@ -446,6 +449,7 @@ const CONFIG_FIELDS: { key: string; label: string; type?: string; hint?: string;
   { key: 'signatureAlign', label: 'Signature Block Position', type: 'select', options: [['left', 'Left'], ['right', 'Right']] },
   { key: 'takeoverDays', label: 'Take-over Period (days)', type: 'number', hint: 'Days after allotment within which the quarter must be taken over from the BSO (default 8).' },
   { key: 'takeoverAction', label: 'Action when not taken over (SRO 308)', type: 'textarea' },
+  { key: 'quarterStatusEditable', label: 'Quarter Status Editable in Register', type: 'select', options: [['no', 'No – only Allotment / Vacation change Occupied (default)'], ['yes', 'Yes – Status can be changed in Quarter Register']], hint: 'If Yes, the Status and occupant of a quarter can be edited directly in the Quarter Register. Allotment records are kept in step.' },
   { key: 'printMarginTop', label: 'Print Margin – Top (mm)', type: 'number', hint: 'Applies to every printout (0–40 mm).' },
   { key: 'printMarginBottom', label: 'Print Margin – Bottom (mm)', type: 'number' },
   { key: 'printMarginLeft', label: 'Print Margin – Left (mm)', type: 'number', hint: 'Keep wider for filing / binding.' },
@@ -516,6 +520,59 @@ function SystemConfig() {
   );
 }
 
+/** The passkey a new user must enter to request an account. Only the Administrator sets it. */
+function SignupPasskeyCard() {
+  const [isSet, setIsSet] = useState<boolean | null>(null);
+  const [pk, setPk] = useState('');
+  const [pk2, setPk2] = useState('');
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  useEffect(() => {
+    api<{ signupPasskeySet?: boolean }>('/public-info').then((r) => setIsSet(!!r.signupPasskeySet)).catch(() => setIsSet(null));
+  }, []);
+  const save = async () => {
+    if (pk.length < 6) return toast.error('Use at least 6 characters.');
+    if (pk !== pk2) return toast.error('The two passkeys do not match.');
+    setBusy(true);
+    try {
+      await api('/auth/signup-passkey', { method: 'PUT', body: { passkey: pk } });
+      setIsSet(true);
+      setPk('');
+      setPk2('');
+      toast.success('Sign-up passkey saved. Give it only to the person who should create accounts.');
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card className="space-y-3 p-4">
+      <div>
+        <h3 className="font-semibold text-slate-900">Sign-up Passkey</h3>
+        <p className="text-sm text-slate-600">
+          A new user must enter this passkey to request an account, so only the right owner decides who gets access.{' '}
+          {isSet === false && <b className="text-red-700">Not set yet – sign-up is closed until you set one.</b>}
+          {isSet === true && <b className="text-emerald-700">A passkey is set.</b>}
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div>
+          <Label htmlFor="pk-new">New passkey (at least 6 characters)</Label>
+          <input id="pk-new" type="password" className="input" value={pk} autoComplete="new-password" onChange={(e) => setPk(e.target.value)} />
+        </div>
+        <div>
+          <Label htmlFor="pk-cf">Confirm passkey</Label>
+          <input id="pk-cf" type="password" className="input" value={pk2} autoComplete="new-password" onChange={(e) => setPk2(e.target.value)} />
+        </div>
+        <div className="flex items-end">
+          <Button variant="primary" icon={Save} loading={busy} disabled={!pk} onClick={save}>{isSet ? 'Change Passkey' : 'Set Passkey'}</Button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export default function Settings() {
   const [tab, setTab] = useState<(typeof TABS)[number]>('User Management');
   const { isAdmin } = useAuth();
@@ -533,7 +590,12 @@ export default function Settings() {
               </button>
             ))}
           </div>
-          {tab === 'User Management' && <Users />}
+          {tab === 'User Management' && (
+            <>
+              <SignupPasskeyCard />
+              <Users />
+            </>
+          )}
           {tab === 'Master Data' && <MasterData />}
           {tab === 'Allotment Priority' && (
             <div className="space-y-3">

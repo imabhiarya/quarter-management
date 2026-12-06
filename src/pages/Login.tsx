@@ -254,6 +254,7 @@ export default function Login() {
   // Sign up / first Administrator
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('Dealing Clerk');
+  const [passkey, setPasskey] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
   const [q, setQ] = useState<string>(SECURITY_QUESTIONS[0]);
@@ -300,10 +301,11 @@ export default function Login() {
     e.preventDefault();
     const bad = checkAccount({ fullName, username, password: newPw, confirm: confirmPw, question: questionText, answer });
     if (bad) return failWith(bad);
+    if (!passkey.trim()) return failWith('Enter the sign-up passkey given by the Administrator.');
     setBusy(true);
     setError('');
     try {
-      await post('/api/auth/signup', { ...account(), role });
+      await post('/api/auth/signup', { ...account(), role, passkey });
       go('login');
       setNotice('Sign-up request sent. You can sign in after the Administrator approves it (Settings → User Management).');
     } catch (err) {
@@ -527,6 +529,7 @@ export default function Login() {
                   <label htmlFor="su-role">Role requested</label>
                   <Settings2 className="ico" size={20} />
                 </div>
+                <Field id="su-passkey" label="Sign-up Passkey (from the Administrator)" icon={KeyRound} value={passkey} onChange={setPasskey} auto="off" secret />
                 <Field id="su-pw" label="Password (at least 8 characters)" icon={Lock} value={newPw} onChange={setNewPw} auto="new-password" secret />
                 <Field id="su-cf" label="Confirm password" icon={Lock} value={confirmPw} onChange={setConfirmPw} auto="new-password" secret />
                 <QuestionFields q={q} setQ={setQ} own={ownQ} setOwn={setOwnQ} answer={answer} setAnswer={setAnswer} />

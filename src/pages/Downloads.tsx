@@ -187,7 +187,7 @@ export default function Downloads() {
         </p>
       </Card>
 
-      <Card className="overflow-hidden">
+      <Card>
         <div className="flex items-center justify-between bg-brand-50 px-4 py-2 text-sm">
           <span className="font-bold text-brand-800">
             {chosen.length} of {list.length} selected · {fileCount} file(s)
@@ -318,7 +318,7 @@ function SavedFormats() {
   };
 
   return (
-    <Card className="mt-4 overflow-hidden">
+    <Card className="mt-4">
       <div className="flex flex-wrap items-center justify-between gap-2 bg-brand-50 px-4 py-2">
         <span className="flex items-center gap-2 text-sm font-bold text-brand-800"><FolderOpen className="size-4 text-amber-600" /> Saved Formats {rows && <span className="rounded-full bg-brand-700 px-2 text-xs text-white">{rows.length}</span>}</span>
         {canEdit && !adding && <Button size="sm" icon={Plus} onClick={() => setAdding(true)}>Add Format</Button>}
@@ -420,7 +420,7 @@ function BlankForms() {
     },
   ];
   return (
-    <Card className="overflow-hidden">
+    <Card>
       <div className="flex items-center gap-2 bg-brand-50 px-4 py-2 text-sm font-bold text-brand-800">
         <FolderOpen className="size-4 text-amber-600" /> Blank Forms
       </div>

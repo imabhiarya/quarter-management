@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Save, Plus, X, Search, Upload, Eye, Download, FileText, Loader2 } from 'lucide-react';
+import { Save, Plus, X, Search, Upload, Eye, Download, FileText, Loader2, Sparkles } from 'lucide-react';
 import { api, openUpload, downloadUpload, type Page, type Row } from '../lib/api';
 import { useMasters, useToast } from '../lib/context';
 import { fmtDate } from '../lib/format';
 import { Button, IconButton, Label, Modal, Select, cx, Badge } from './ui';
 import { RuleChooser, paraRef, type PolicyPara } from './RuleChooser';
+import { OfficePicker, officeListFor } from './OfficePicker';
 
 /** The authority a decision is made under: the policy and the rules / paras applied. */
 export type PolicyBasis = { policyId: number; policyTitle: string; rules: string[]; short: string };
@@ -21,7 +22,19 @@ function shortOf(rules: string[], all: string[], paras?: PolicyPara[]) {
 }
 
 /** Choose a policy (Authority) and tick the rules / paras of it that apply. */
-function PolicyBasisInput({ value, onChange, invalid }: { value: PolicyBasis | null; onChange: (v: PolicyBasis | null, fill?: Values) => void; invalid?: boolean }) {
+const DETECT_STOP = new Set(['grounds', 'ground', 'other', 'with', 'from', 'that', 'this', 'their', 'have', 'case', 'order', 'extension', 'retention']);
+/** Rules of a policy that match the grounds of a case (most matching words first, at most two). */
+export function detectRules(text: string, rules: string[]): string[] {
+  const words = [...new Set(text.toLowerCase().match(/[a-z]{4,}/g) ?? [])].filter((w) => !DETECT_STOP.has(w));
+  return rules
+    .map((r) => ({ r, score: words.filter((w) => r.toLowerCase().includes(w)).length }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2)
+    .map((x) => x.r);
+}
+
+function PolicyBasisInput({ value, onChange, invalid, grounds = '' }: { value: PolicyBasis | null; onChange: (v: PolicyBasis | null, fill?: Values) => void; invalid?: boolean; grounds?: string }) {
   const [policies, setPolicies] = useState<Row[] | null>(null);
   useEffect(() => {
     api<Page>('/c/policies', { query: { pageSize: 'all' } })
@@ -41,6 +54,15 @@ function PolicyBasisInput({ value, onChange, invalid }: { value: PolicyBasis | n
     const next: PolicyBasis = { policyId: p.id, policyTitle: p.title, rules: ordered, short: shortOf(ordered, pr, pp) };
     onChange(next, { policyTitle: next.policyTitle, policyRuleShort: next.short });
   };
+  // Detect the rule(s) from the grounds of the case, in the policy in force, while none is chosen.
+  useEffect(() => {
+    if (!policies || chosen.length || !grounds.trim()) return;
+    const pol = policy ?? policies.find((p) => p.status === 'Active' && Array.isArray(p.rules) && p.rules.length);
+    if (!pol) return;
+    const hit = detectRules(grounds, Array.isArray(pol.rules) ? pol.rules : []);
+    if (hit.length) emit(pol, hit);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [policies, grounds]);
   return (
     <div className={cx('rounded-lg border p-3', invalid ? 'border-red-400' : 'border-slate-200')}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -71,7 +93,7 @@ type Values = Record<string, any>; // eslint-disable-line @typescript-eslint/no-
 export type FieldDef = {
   name: string;
   label: string;
-  type?: 'text' | 'number' | 'date' | 'time' | 'select' | 'textarea' | 'lookup' | 'list' | 'picker' | 'file' | 'documents' | 'policyBasis' | 'paraReplies';
+  type?: 'text' | 'number' | 'date' | 'time' | 'select' | 'textarea' | 'lookup' | 'list' | 'picker' | 'file' | 'documents' | 'policyBasis' | 'paraReplies' | 'officePicker';
   /** Fixed options, or the key of a master list. */
   options?: Opt[] | string;
   required?: boolean;
@@ -80,8 +102,16 @@ export type FieldDef = {
   hint?: string;
   uppercase?: boolean;
   lockedOnEdit?: boolean;
+  /** On edit, locked unless this Settings key is 'yes' (e.g. quarterStatusEditable). */
+  unlockedByConfig?: string;
   /** Hidden on create; useful for status fields set by the workflow. */
   editOnly?: boolean;
+  /** Shown on create only (hidden when editing). */
+  addOnly?: boolean;
+  /** Shown only while this returns true for the form's current values. */
+  showWhen?: (values: Values) => boolean;
+  /** Required only while this returns true for the form's current values. */
+  requiredWhen?: (values: Values) => boolean;
   lookup?: {
     collection: string;
     query?: Record<string, string>;
@@ -94,6 +124,10 @@ export type FieldDef = {
     itemNote?: { key: string; placeholder: string };
     /** Offer a button that adds every listed record (or every search match) at once. */
     selectAll?: boolean;
+    /** For a single pick: type to narrow the list. */
+    searchable?: boolean;
+    /** Offer "Type manually": the value can be typed instead of picked from the list. */
+    allowManual?: boolean;
   };
   /** For `list`: the label of the add button. */
   addLabel?: string;
@@ -101,6 +135,8 @@ export type FieldDef = {
   maxWords?: number;
   /** For `file`: restrict to images (JPG / PNG) only. */
   imagesOnly?: boolean;
+  /** Wider file types (PDF, Word, Excel, text, JPG / PNG): the file is read on the server, and the type is checked there. */
+  readable?: boolean;
   /** For `textarea`: visible rows. */
   rows?: number;
 };
@@ -111,7 +147,87 @@ export function useOptions(options: FieldDef['options']): Opt[] {
   return typeof options === 'string' ? (masters[options] ?? []) : options;
 }
 
-function LookupInput({ field, value, onChange, invalid, disabled }: { field: FieldDef; value: string; onChange: (v: string, rec?: Row) => void; invalid?: boolean; disabled?: boolean }) {
+/** Single pick from a lookup, typed to search: the list narrows as you type (e.g. "101" finds QTR-101). */
+function SearchableLookupInput({ field, value, onChange, invalid, disabled }: { field: FieldDef; value: string; onChange: (v: string, rec?: Row) => void; invalid?: boolean; disabled?: boolean }) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const lk = field.lookup!;
+  useEffect(() => {
+    api<Page>(`/c/${lk.collection}`, { query: { ...lk.query, pageSize: 'all' } }).then((r) => setRows(r.rows)).catch(() => setRows([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lk.collection, JSON.stringify(lk.query)]);
+  const selected = rows.find((r) => String(r[lk.value]) === value);
+  const needle = q.trim().toLowerCase();
+  const matches = rows.filter((r) => !needle || `${String(r[lk.value])} ${lk.label(r)}`.toLowerCase().includes(needle)).slice(0, 50);
+  return (
+    <div className="relative">
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
+      <input
+        id={field.name}
+        className={cx('input pl-9', invalid && 'invalid')}
+        disabled={disabled}
+        placeholder={field.placeholder ?? `Search ${field.label}…`}
+        value={open ? q : selected ? lk.label(selected) : value}
+        onChange={(e) => (setQ(e.target.value), setOpen(true))}
+        onFocus={() => (setQ(''), setOpen(true))}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => {
+          // Enter picks the first match (so the search works from the keyboard); it never submits the form.
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          if (open && matches[0]) {
+            onChange(String(matches[0][lk.value]), matches[0]);
+            setQ('');
+            setOpen(false);
+          }
+        }}
+      />
+      {open && (
+        <ul className="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg">
+          {matches.length === 0 && <li className="px-3 py-2 text-sm text-slate-500">No matches.</li>}
+          {matches.map((r) => (
+            <li key={r.id}>
+              <button type="button" className="w-full px-3 py-2 text-left text-sm hover:bg-brand-50" onMouseDown={(e) => e.preventDefault()} onClick={() => (onChange(String(r[lk.value]), r), setQ(''), setOpen(false))}>
+                {lk.label(r)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+type LookupProps = { field: FieldDef; value: string; onChange: (v: string, rec?: Row) => void; invalid?: boolean; disabled?: boolean };
+
+/** A lookup that can also be typed by hand, for a record that is not in the list. */
+function LookupInput(props: LookupProps) {
+  const { field, value, onChange, invalid, disabled } = props;
+  const [manual, setManual] = useState(false);
+  if (!field.lookup?.allowManual) return <LookupPicker {...props} />;
+  return (
+    <div>
+      {manual ? (
+        <input
+          id={field.name}
+          className={cx('input', invalid && 'invalid')}
+          disabled={disabled}
+          placeholder={field.placeholder ?? `Type ${field.label}`}
+          value={value}
+          onChange={(e) => onChange(e.target.value.toUpperCase())}
+        />
+      ) : (
+        <LookupPicker {...props} />
+      )}
+      <button type="button" className="mt-1 text-xs font-semibold text-brand-700 hover:underline" onClick={() => setManual((m) => !m)}>
+        {manual ? 'Pick from the list instead' : 'Type manually instead'}
+      </button>
+    </div>
+  );
+}
+
+function LookupPicker({ field, value, onChange, invalid, disabled }: LookupProps) {
   const [rows, setRows] = useState<Row[]>([]);
   const lk = field.lookup!;
   useEffect(() => {
@@ -120,6 +236,7 @@ function LookupInput({ field, value, onChange, invalid, disabled }: { field: Fie
       .catch(() => setRows([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lk.collection, JSON.stringify(lk.query)]);
+  if (lk.searchable) return <SearchableLookupInput field={field} value={value} onChange={onChange} invalid={invalid} disabled={disabled} />;
   const opts = rows.map((r) => ({ value: String(r[lk.value]), label: lk.label(r) }));
   if (value && !opts.some((o) => o.value === value)) opts.unshift({ value, label: value });
   return (
@@ -164,7 +281,7 @@ function FileInput({ field, value, onChange, invalid }: { field: FieldDef; value
         <input
           id={field.name}
           type="file"
-          accept={field.imagesOnly ? '.jpg,.jpeg,.png' : '.pdf,.jpg,.jpeg,.png'}
+          accept={field.readable ? '.pdf,.docx,.xlsx,.csv,.txt,.jpg,.jpeg,.png' : field.imagesOnly ? '.jpg,.jpeg,.png' : '.pdf,.jpg,.jpeg,.png'}
           className="sr-only"
           disabled={busy}
           onChange={async (e) => {
@@ -172,12 +289,13 @@ function FileInput({ field, value, onChange, invalid }: { field: FieldDef; value
             e.target.value = '';
             if (!f) return;
             const allowed = field.imagesOnly ? ['image/jpeg', 'image/png'] : ['application/pdf', 'image/jpeg', 'image/png'];
-            if (!allowed.includes(f.type)) return toast.error(field.imagesOnly ? 'Only JPG or PNG images are accepted.' : 'Only PDF, JPG or PNG files are accepted.');
-            if (f.size > 5 * 1024 * 1024) return toast.error('File exceeds the 5 MB limit.');
+            if (!field.readable && !allowed.includes(f.type)) return toast.error(field.imagesOnly ? 'Only JPG or PNG images are accepted.' : 'Only PDF, JPG or PNG files are accepted.');
+            if (f.size > (field.readable ? 20 : 5) * 1024 * 1024) return toast.error(`File exceeds the ${field.readable ? 20 : 5} MB limit.`);
             setBusy(true);
             try {
               const fd = new FormData();
               fd.append('file', f);
+              if (field.readable) fd.append('purpose', 'form');
               const r = await api<{ id: string; name: string }>('/uploads', { method: 'POST', body: fd });
               onChange({ fileId: r.id, fileName: r.name });
             } catch (err) {
@@ -201,6 +319,36 @@ export type DocRow = { description: string; mandatory?: string; fileId?: string;
 export type ParaReply = { observation: string; reply: string; remarks?: string };
 
 /** Para-wise observations / queries, each with a reply box. `replyOnly` locks the observations (reply window). */
+/** Writes a draft reply to a para from the system's policy, allotment procedure and records. */
+function DraftReplyButton({ observation, hasReply, onDraft }: { observation: string; hasReply: boolean; onDraft: (text: string) => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (hasReply && !window.confirm('Replace the reply already written for this para with a draft?')) return;
+    setBusy(true);
+    try {
+      const d = await api<{ reply: string; basis: string[] }>('/audits/draft-reply', { method: 'POST', body: { observation } });
+      onDraft(d.reply);
+      toast.success(`Draft written from: ${d.basis.join('; ')}. Check and edit before printing.`);
+    } catch (e) {
+      toast.error(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      disabled={!observation?.trim() || busy}
+      onClick={run}
+      title={observation?.trim() ? 'Draft a reply from the uploaded policy, allotment procedure and records' : 'Type the observation first'}
+      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[14px] font-bold text-brand-700 hover:bg-brand-50 disabled:cursor-not-allowed disabled:text-slate-400"
+    >
+      <Sparkles className="size-3.5" /> {busy ? 'Drafting…' : 'Draft reply'}
+    </button>
+  );
+}
+
 export function ParaRepliesInput({ value, onChange, replyOnly }: { value: ParaReply[]; onChange: (v: ParaReply[]) => void; replyOnly?: boolean }) {
   const rows = value.length || replyOnly ? value : [{ observation: '', reply: '' }];
   const set = (i: number, patch: Partial<ParaReply>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -227,7 +375,7 @@ export function ParaRepliesInput({ value, onChange, replyOnly }: { value: ParaRe
               )}
             </label>
             <label className="block">
-              <span className="mb-0.5 block text-xs font-semibold text-slate-600">Reply</span>
+              <span className="mb-0.5 flex items-center justify-between text-xs font-semibold text-slate-600">Reply <DraftReplyButton observation={r.observation} hasReply={!!r.reply?.trim()} onDraft={(t) => set(i, { reply: t })} /></span>
               <textarea className={cx('input text-sm', !r.reply && 'border-amber-300')} rows={3} value={r.reply} placeholder="Reply to this para" onChange={(e) => set(i, { reply: e.target.value })} />
             </label>
           </div>
@@ -424,7 +572,7 @@ function PickerInput({ field, value, onChange, invalid }: { field: FieldDef; val
 
 export const countWords = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
 
-export function FieldInput({ field, value, onChange, invalid, disabled }: { field: FieldDef; value: unknown; onChange: (v: unknown, fill?: Values) => void; invalid?: boolean; disabled?: boolean }) {
+export function FieldInput({ field, value, onChange, invalid, disabled, values }: { field: FieldDef; value: unknown; onChange: (v: unknown, fill?: Values) => void; invalid?: boolean; disabled?: boolean; values?: Values }) {
   const options = useOptions(field.options);
   const v = value === undefined || value === null ? '' : String(value);
   const common = { id: field.name, disabled, className: cx('input', invalid && 'invalid'), placeholder: field.placeholder };
@@ -450,8 +598,10 @@ export function FieldInput({ field, value, onChange, invalid, disabled }: { fiel
       return <ListInput field={field} value={Array.isArray(value) ? (value as string[]) : []} invalid={invalid} onChange={onChange} />;
     case 'paraReplies':
       return <ParaRepliesInput value={Array.isArray(value) ? (value as ParaReply[]) : []} onChange={(v) => onChange(v)} />;
+    case 'officePicker':
+      return <OfficePicker id={field.name} listKey={officeListFor(values?.source)} value={v} invalid={invalid} disabled={disabled} onChange={(x) => onChange(x)} />;
     case 'policyBasis':
-      return <PolicyBasisInput value={(value as PolicyBasis) ?? null} invalid={invalid} onChange={(v, fill) => onChange(v, fill)} />;
+      return <PolicyBasisInput value={(value as PolicyBasis) ?? null} invalid={invalid} grounds={String((values?.reason === 'Other' ? values?.reasonOther : values?.reason) ?? '')} onChange={(v, fill) => onChange(v, fill)} />;
     case 'picker':
       return <PickerInput field={field} value={Array.isArray(value) ? (value as Values[]) : []} invalid={invalid} onChange={onChange} />;
     case 'lookup':
@@ -498,13 +648,20 @@ export function FormModal({
   const [errors, setErrors] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const visible = fields.filter((f) => isEdit || !f.editOnly);
+  const needsConfig = fields.some((f) => f.unlockedByConfig);
+  const [config, setConfig] = useState<Record<string, unknown> | null>(null);
+  useEffect(() => {
+    if (needsConfig) api<Record<string, unknown>>('/config').then(setConfig).catch(() => setConfig({}));
+  }, [needsConfig]);
+  const isLocked = (f: FieldDef) => isEdit && (!!f.lockedOnEdit || (!!f.unlockedByConfig && config?.[f.unlockedByConfig] !== 'yes'));
+  const visible = fields.filter((f) => (isEdit ? !f.addOnly : !f.editOnly) && (!f.showWhen || f.showWhen(values)));
+  const isRequired = (f: FieldDef) => !!f.required || !!f.requiredWhen?.(values);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const empty = (v: unknown) =>
       v === undefined || v === null || v === '' || (Array.isArray(v) && v.every((x) => x === '' || x === undefined)) || (typeof v === 'object' && !Array.isArray(v) && !(v as FileRef).fileId);
-    const missing = visible.filter((f) => f.required && empty(values[f.name]));
+    const missing = visible.filter((f) => isRequired(f) && empty(values[f.name]));
     setErrors(Object.fromEntries(missing.map((f) => [f.name, true])));
     if (missing.length) return setError(`Please fill in: ${missing.map((f) => f.label).join(', ')}`);
     const tooLong = visible.find((f) => f.maxWords && countWords(String(values[f.name] ?? '')) > f.maxWords);
@@ -550,12 +707,13 @@ export function FormModal({
       <form id="crud-form" onSubmit={submit} noValidate className={cx('grid gap-x-4 gap-y-3', visible.length > 8 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
         {visible.map((f) => (
           <div key={f.name} className={cx(f.span === 2 && 'sm:col-span-full')}>
-            <Label htmlFor={f.name} required={f.required}>{f.label}</Label>
+            <Label htmlFor={f.name} required={isRequired(f)}>{f.label}</Label>
             <FieldInput
               field={f}
+              values={values}
               value={values[f.name]}
               invalid={errors[f.name]}
-              disabled={isEdit && f.lockedOnEdit}
+              disabled={isLocked(f)}
               onChange={(v, fill) => {
                 setValues((cur) => ({ ...cur, ...(fill ?? {}), [f.name]: v }));
                 setErrors((cur) => ({ ...cur, [f.name]: false }));
@@ -631,7 +789,7 @@ export function ViewModal({ title, items, onClose, footer }: { title: string; it
         {items.map((it) => (
           <div key={it.label} className={cx('border-b border-slate-100 pb-2', it.wide && 'sm:col-span-full')}>
             <dt className="text-xs font-semibold tracking-wide text-slate-500 uppercase">{it.label}</dt>
-            <dd className="mt-0.5 text-[15px] text-slate-900">{it.value}</dd>
+            <dd className="mt-0.5 text-[19px] text-slate-900">{it.value}</dd>
           </div>
         ))}
       </dl>

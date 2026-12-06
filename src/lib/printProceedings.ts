@@ -44,7 +44,7 @@ const cells = {
   enrolment: (a: Row) => `<td><b>${d(a.dateOfEnrolment)}</b><br><span class="muted">Stn: ${d(a.dateOfJoiningStation)}${a.dateOfRetirement ? `<br>Retd: ${d(a.dateOfRetirement)}` : ''}</span></td>`,
   pay: (a: Row) => `<td>${join(a.payLevel, a.payCell && `Cell ${a.payCell}`)}${a.gradePay ? `<br>GP ₹${v(a.gradePay)}` : ''}<br>BP ₹${v(a.basicPay)}</td>`,
   accn: (a: Row) => {
-    const change = a.applicationType === 'Change of Accn' ? `Change${a.changeReason ? ` (${esc(a.changeReason)})` : ''}` : 'Fresh';
+    const change = a.applicationType === 'Change of Accn' ? `Change${a.changeReason ? ` (${esc(a.changeReason)})` : ''}` : a.applicationType === 'Mutual Exchange' ? 'Mutual Exchange' : 'Fresh';
     const where = join(a.accnPool, a.locationRequested);
     return `<td>Entitled: <b>${v(a.entitlement)}</b><br>Req: ${v(a.categoryRequested)}${where ? `<br>${where}` : ''}<br>${join(a.applicationGround || 'Regular')} · ${change}</td>`;
   },

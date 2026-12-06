@@ -29,7 +29,7 @@ export function VacancyMatrix({ query }: { query: Record<string, string> }) {
   }, [by, station, subDivision, category, location, toast]);
 
   return (
-    <Card className="overflow-hidden">
+    <Card>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100 bg-gradient-to-r from-teal-50 via-white to-sky-50 px-4 py-2.5">
         <h2 className="flex items-center gap-2 font-bold text-teal-800">
           <MapPin className="size-5" /> Vacant Quarters – {by === 'location' ? 'Location' : 'Station'} &amp; Type wise
@@ -54,7 +54,7 @@ export function VacancyMatrix({ query }: { query: Record<string, string> }) {
       ) : !m.rows.length ? (
         <p className="px-4 py-6 text-center text-sm text-slate-500">No vacant quarters or waiting applicants for these filters.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="w-full overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
@@ -80,12 +80,12 @@ export function VacancyMatrix({ query }: { query: Record<string, string> }) {
                           className={cx('inline-flex min-w-20 flex-col items-center rounded-lg px-2 py-1', v ? 'bg-emerald-100 text-emerald-900 hover:bg-emerald-200' : cell.waiting ? 'bg-slate-50 hover:bg-slate-100' : 'cursor-default')}
                         >
                           <span className={cx('text-lg leading-tight font-bold', !v && 'text-slate-400')}>{v}</span>
-                          <span className={cx('text-[11px]', cell.waiting ? (v ? 'text-emerald-800' : 'font-semibold text-amber-700') : 'text-slate-400')}>{cell.waiting} waiting</span>
+                          <span className={cx('text-[14px]', cell.waiting ? (v ? 'text-emerald-800' : 'font-semibold text-amber-700') : 'text-slate-400')}>{cell.waiting} waiting</span>
                         </button>
                       </td>
                     );
                   })}
-                  <td className="text-center font-bold">{r.vacant}<span className="block text-[11px] font-normal text-slate-500">{r.waiting} waiting</span></td>
+                  <td className="text-center font-bold">{r.vacant}<span className="block text-[14px] font-normal text-slate-500">{r.waiting} waiting</span></td>
                 </tr>
               ))}
             </tbody>
@@ -141,7 +141,7 @@ function CellModal({ by, group, category, cell, onClose }: { by: 'location' | 's
       ) : !apps.length ? (
         <p className="text-sm text-slate-500">No accepted applicant has chosen this {by} for {category}.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="w-full overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
@@ -165,7 +165,7 @@ function CellModal({ by, group, category, cell, onClose }: { by: 'location' | 's
                   <td className="font-medium">{a.name}</td>
                   <td>{a.serviceNo}</td>
                   <td>{a.officeName || '—'}</td>
-                  <td>{a.applicationType === 'Change of Accn' ? 'Change' : 'Fresh'}</td>
+                  <td>{a.applicationType && a.applicationType !== 'Fresh' ? 'Change' : 'Fresh'}</td>
                   <td className="whitespace-nowrap">{fmtDate(a.dateOfEnrolment)}</td>
                   {canEdit && (
                     <td className="text-center">

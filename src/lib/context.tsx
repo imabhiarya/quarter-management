@@ -93,6 +93,8 @@ export const MASTER_LABELS: Record<string, string> = {
   gradePays: 'Grade Pay',
   payingAuthorities: 'Paying Authorities',
   auditTypes: 'Audit / Reference Types',
+  auditInternalOffices: 'Audit – Internal Offices / Sections',
+  auditExternalOffices: 'Audit – External Offices',
   maritalStatuses: 'Marital Status',
   vacationReasons: 'Vacation Reasons',
   documentTypes: 'Document Types',

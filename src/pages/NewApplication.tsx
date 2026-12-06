@@ -77,7 +77,7 @@ function Radio({ name, value, options, onChange }: { name: string; value: string
   return (
     <div className="flex h-10 flex-wrap items-center gap-5">
       {options.map((o) => (
-        <label key={o} className="flex cursor-pointer items-center gap-2 text-[15px]">
+        <label key={o} className="flex cursor-pointer items-center gap-2 text-[19px]">
           <input type="radio" name={name} className="size-4 accent-brand-700" checked={value === o} onChange={() => onChange(o)} />
           {o}
         </label>
@@ -102,6 +102,14 @@ export default function NewApplication() {
   }, []);
   const [restored, setRestored] = useState(false);
   const [values, setValues] = useState<Values>(EMPTY);
+  /** Pay matrix from the pay-commission document: Pay Level, cell and basic pay. */
+  const [matrix, setMatrix] = useState<{ level: string; cell: string; basic: number }[]>([]);
+  const [matrixSource, setMatrixSource] = useState('');
+  useEffect(() => {
+    api<{ source: string; rows: { level: string; cell: string; basic: number }[] }>('/pay-matrix')
+      .then((r) => (setMatrix(r.rows), setMatrixSource(r.source)))
+      .catch(() => setMatrix([]));
+  }, []);
   const [docs, setDocs] = useState<Doc[]>(DEFAULT_DOCS);
   const [appNo, setAppNo] = useState('');
   const [appDate, setAppDate] = useState(isoDate());
@@ -155,6 +163,17 @@ export default function NewApplication() {
   const set = (k: string, v: unknown) => {
     setValues((cur) => {
       const next = { ...cur, [k]: v };
+      // Pay matrix: level + basic pay give the cell; level + cell give the basic pay.
+      if (matrix.length && (k === 'payLevel' || k === 'payCell' || k === 'basicPay')) {
+        const lvl = String(next.payLevel ?? '');
+        const bp = Number(String(next.basicPay ?? '').replace(/[^d]/g, ''));
+        if (k === 'basicPay') next.payCell = matrix.find((r) => r.level === lvl && r.basic === bp)?.cell ?? '';
+        if (k === 'payCell' || (k === 'payLevel' && next.payCell)) {
+          const hit = matrix.find((r) => r.level === lvl && r.cell === String(next.payCell ?? ''));
+          if (hit) next.basicPay = String(hit.basic);
+        }
+        if (k === 'payLevel' && !next.payCell && bp) next.payCell = matrix.find((r) => r.level === lvl && r.basic === bp)?.cell ?? '';
+      }
       if (k === 'payLevel' || k === 'gradePay') {
         if (k === 'payLevel') {
           const gp = gradePayFor(String(v));
@@ -215,7 +234,7 @@ export default function NewApplication() {
   };
 
   const save = async () => {
-    const required: [string, string][] = [...REQUIRED, ...(editId ? [] : NEW_ONLY_REQUIRED), ...(!editId && values.maritalStatus === 'Married' ? [['spouseName', 'Name of Spouse'] as [string, string]] : []), ...(values.applicationType === 'Change of Accn' ? [['changeReason', 'Reason for Change'] as [string, string]] : [])];
+    const required: [string, string][] = [...REQUIRED, ...(editId ? [] : NEW_ONLY_REQUIRED), ...(!editId && values.maritalStatus === 'Married' ? [['spouseName', 'Name of Spouse'] as [string, string]] : []), ...(values.applicationType === 'Change of Accn' ? [['changeReason', 'Reason for Change'] as [string, string]] : []), ...(values.applicationType === 'Mutual Exchange' ? [['exchangeReason', 'Reason for Mutual Exchange'], ['exchangeFirstQuarter', 'Present Quarter No. (first applicant)'], ['exchangeSecondName', 'Name (second applicant)'], ['exchangeSecondQuarter', 'Present Quarter No. (second applicant)']] as [string, string][] : [])];
     const missing = required.filter(([k]) => values[k] === undefined || values[k] === null || String(values[k]).trim() === '');
     const bad = new Set(missing.map(([k]) => k));
     const problems: string[] = [];
@@ -241,7 +260,11 @@ export default function NewApplication() {
     setMessage('');
     setBusy(true);
     try {
-      const body = { ...values, applicationDate: appDate, documents: docs.filter((d) => d.fileId || !d.custom) };
+      // Mutual exchange fields only apply to a mutual exchange application.
+      const exchange = values.applicationType === 'Mutual Exchange'
+        ? {}
+        : { exchangeReason: '', exchangeFirstQuarter: '', exchangeSecondName: '', exchangeSecondServiceNo: '', exchangeSecondQuarter: '' };
+      const body = { ...values, ...exchange, applicationDate: appDate, documents: docs.filter((d) => d.fileId || !d.custom) };
       if (editId) {
         await api(`/c/applications/${editId}`, { method: 'PUT', body });
         toast.success('Application updated.');
@@ -272,10 +295,10 @@ export default function NewApplication() {
           <FilePlus2 className="size-11 text-brand-700" strokeWidth={1.6} />
           <div>
             <h1 className="text-2xl font-bold text-brand-700 sm:text-[28px]">{editId ? 'Edit Accommodation Application' : 'New Accommodation Application'}</h1>
-            <p className="text-[15px] text-slate-700">Application for Government Married Accommodation</p>
+            <p className="text-[19px] text-slate-700">Application for Government Married Accommodation</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-x-8 gap-y-1 rounded-xl border border-brand-200 bg-gradient-to-r from-brand-50 to-white px-5 py-2.5 text-[15px] font-semibold">
+        <div className="flex flex-wrap gap-x-8 gap-y-1 rounded-xl border border-brand-200 bg-gradient-to-r from-brand-50 to-white px-5 py-2.5 text-[19px] font-semibold">
           <span>Application No. : <span className="font-medium">{appNo || '…'}</span></span>
           <span>Application Date : <span className="font-medium">{fmtDate(appDate)}</span></span>
         </div>
@@ -358,7 +381,7 @@ export default function NewApplication() {
               {L('gradePay', 'Grade Pay (₹)', !editId)}
               {sel('gradePay', 'Grade Pay', values.gradePay && !m('gradePays').includes(String(values.gradePay)) ? [String(values.gradePay), ...m('gradePays')] : m('gradePays'))}
             </div>
-            <div>{L('payCell', 'Pay Cell')}{sel('payCell', 'Cell', m('payCells'))}</div>
+            <div>{L('payCell', 'Pay Cell')}{sel('payCell', 'Cell', m('payCells'))}{matrix.length ? <p className="mt-1 text-xs text-slate-500">Filled from the pay matrix{matrixSource ? ` (${matrixSource})` : ''}. Pick the Pay Level and Basic Pay, or the Cell.</p> : <p className="mt-1 text-xs text-slate-500">Upload the pay-commission matrix under Authority / Policy Documents to fill the cell automatically.</p>}</div>
             <div>{L('basicPay', 'Basic Pay (₹)')}{text('basicPay', 'Enter Basic Pay', { inputMode: 'numeric', onChange: (e) => set('basicPay', e.target.value.replace(/[^\d]/g, '')) })}</div>
             <div className="sm:col-span-2">
               {L('payingAuthority', 'Paying Authority', !editId)}
@@ -375,11 +398,29 @@ export default function NewApplication() {
             <div>{L('locationRequested', 'Location')}{sel('locationRequested', 'Location', m('locations'))}</div>
             <div>{L('accnPool', 'Applied Accn Pool')}{sel('accnPool', 'Pool', m('accnPools'))}</div>
             <div>{L('applicationGround', 'Application Ground')}{sel('applicationGround', 'Ground', m('applicationGrounds'))}</div>
-            <div>{L('applicationType', 'Application Type')}<Radio name="applicationType" value={values.applicationType} options={['Fresh', 'Change of Accn']} onChange={(v) => (set('applicationType', v), v === 'Fresh' && set('changeReason', ''))} /></div>
+            <div>{L('applicationType', 'Application Type')}<Radio name="applicationType" value={values.applicationType} options={['Fresh', 'Change of Accn', 'Mutual Exchange']} onChange={(v) => (set('applicationType', v), v === 'Fresh' && set('changeReason', ''), v !== 'Mutual Exchange' && (set('exchangeReason', ''), set('exchangeFirstQuarter', ''), set('exchangeSecondName', ''), set('exchangeSecondServiceNo', ''), set('exchangeSecondQuarter', '')))} /></div>
             {values.applicationType === 'Change of Accn' && (
               <div>{L('changeReason', 'Reason for Change')}{sel('changeReason', 'Reason', m('changeReasons'))}</div>
             )}
           </div>
+          {values.applicationType === 'Mutual Exchange' && (
+            <div className="mt-3 grid gap-x-4 gap-y-3 border-t border-slate-200 pt-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                {L('exchangeReason', 'Reason for Mutual Exchange')}
+                <textarea id="exchangeReason" rows={2} className={cx('input', inv('exchangeReason') && 'invalid')} placeholder="Why the exchange is wanted" value={values.exchangeReason ?? ''} onChange={(e) => set('exchangeReason', e.target.value)} />
+              </div>
+              <div className="sm:col-span-2 text-sm font-semibold text-brand-700">First applicant (this application)</div>
+              <div>
+                <Label>Name</Label>
+                <input className="input" value={values.name ?? ''} disabled placeholder="Enter Name in Personal Details" />
+              </div>
+              <div>{L('exchangeFirstQuarter', 'Present Quarter No.')}{text('exchangeFirstQuarter', 'e.g. QTR-101')}</div>
+              <div className="sm:col-span-2 text-sm font-semibold text-brand-700">Second applicant (exchange with)</div>
+              <div>{L('exchangeSecondName', 'Name')}{text('exchangeSecondName', 'Name')}</div>
+              <div>{L('exchangeSecondServiceNo', 'Service No.', false)}{text('exchangeSecondServiceNo', 'Service No.')}</div>
+              <div>{L('exchangeSecondQuarter', 'Present Quarter No.')}{text('exchangeSecondQuarter', 'e.g. QTR-205')}</div>
+            </div>
+          )}
         </Section>
       </div>
 
@@ -388,7 +429,7 @@ export default function NewApplication() {
           <div className="grid gap-x-4 gap-y-2 sm:grid-cols-3">
             <div>{L('prevQuarterNo', 'Quarter No.', false)}{text('prevQuarterNo', 'Enter Quarter No.')}</div>
             <div>{L('prevCategory', 'Category', false)}{sel('prevCategory', 'Category', m('categories'))}</div>
-            <div>{L('prevStation', 'Station', false)}{text('prevStation', 'Enter Station')}</div>
+            <div>{L('prevStation', 'Location', false)}{text('prevStation', 'Enter Location')}</div>
             <div>{L('prevFrom', 'From Date', false)}{date('prevFrom')}</div>
             <div>{L('prevTo', 'To Date', false)}{date('prevTo')}</div>
             <div>{L('prevReason', 'Reason for Vacation', false)}{sel('prevReason', 'Reason', m('vacationReasons'))}</div>
@@ -444,7 +485,7 @@ export default function NewApplication() {
             </div>
             <Button icon={Plus} className="no-print" onClick={() => setDocs((d) => [...d, { description: '', mandatory: 'No', custom: true }])}>Add Document</Button>
           </div>
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <div className="w-full overflow-x-auto rounded-lg border border-slate-200">
             <table className="data-table compact doc-table">
               <thead>
                 <tr>

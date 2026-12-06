@@ -35,16 +35,18 @@ export function interpret(remarks: string, dateCell: string, fallbackDate: strin
 
 const norm = (s: string) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** Column positions, recognising both the system's sheet and BSO headings such as "MES No" or "Qtr No & Location". */
+/** Column positions, recognising both the system's sheet and BSO headings such as "MES No", "Qtr No & Location"
+ *  or "Occupant Name" / "Occupant MES No." (occupant columns are never taken for the allottee's columns). */
 export function mapColumns(header: string[]) {
   const h = header.map(norm);
+  const isOccupant = (i: number) => h[i].includes('occupant');
   const find = (...keys: string[]) => {
     for (const k of keys) {
-      const i = h.findIndex((x) => x === k);
+      const i = h.findIndex((x, j) => x === k && (k.includes('occupant') || !isOccupant(j)));
       if (i >= 0) return i;
     }
     for (const k of keys) {
-      const i = h.findIndex((x) => x.includes(k));
+      const i = h.findIndex((x, j) => x.includes(k) && (k.includes('occupant') || !isOccupant(j)));
       if (i >= 0) return i;
     }
     return -1;
@@ -56,10 +58,15 @@ export function mapColumns(header: string[]) {
     remarks: find('remarks', 'remark', 'takeoverstatus', 'status'),
     takeoverDate: find('takeoverdate', 'occupiedon', 'dateofoccupation', 'dateoftakeover', 'date'),
     name: find('name'),
+    occupantName: find('occupantname', 'nameofoccupant', 'occupant'),
+    occupantServiceNo: find('occupantserviceno', 'occupantmesno', 'occupantsvcno', 'occupantpersonalno', 'occupantno'),
   };
 }
 
 const key = (s: string) => String(s ?? '').toUpperCase().replace(/\s+/g, '');
+
+/** The person occupying the quarter according to the report (recorded in the Quarter Register). */
+export type ReportOccupant = { quarterNo: string; name: string; serviceNo: string; date: string };
 
 export type ImportLine = {
   line: number;
@@ -69,10 +76,13 @@ export type ImportLine = {
   remarks: string;
   allotment: Row | null;
   result: Interpretation;
+  occupant: ReportOccupant | null;
   problem: string;
 };
 
-/** Matches each report line to a current allotment: by order no., else service no. (and quarter), else quarter. */
+/** Matches each report line to a current allotment: by order no., else service no. (and quarter), else quarter.
+ *  A row that names the occupant of a quarter is recorded even without an allotment (an occupied quarter entered
+ *  in the Quarter Register). */
 export function matchLines(header: string[], rows: string[][], allotments: Row[], fallbackDate: string): ImportLine[] {
   const c = mapColumns(header);
   const get = (r: string[], i: number) => (i >= 0 ? (r[i] ?? '').trim() : '');
@@ -83,6 +93,9 @@ export function matchLines(header: string[], rows: string[][], allotments: Row[]
       const quarter = get(r, c.quarterNo);
       const remarks = get(r, c.remarks);
       const dateCell = get(r, c.takeoverDate);
+      const occName = get(r, c.occupantName);
+      const occService = get(r, c.occupantServiceNo);
+      const hasOccupant = !!(occName || occService);
       let allotment: Row | null = null;
       if (orderNo) allotment = allotments.find((a) => key(a.orderNo) === key(orderNo)) ?? null;
       if (!allotment && serviceNo) {
@@ -90,13 +103,27 @@ export function matchLines(header: string[], rows: string[][], allotments: Row[]
         allotment = bySvc.length === 1 ? bySvc[0] : (bySvc.find((a) => quarter && key(quarter).includes(key(a.quarterNo))) ?? null);
       }
       if (!allotment && quarter && !serviceNo) allotment = allotments.find((a) => key(quarter).includes(key(a.quarterNo))) ?? null;
-      const result = interpret(remarks, dateCell, fallbackDate);
+
+      let result = interpret(remarks, dateCell, fallbackDate);
+      // An occupant named without a remark means the quarter is occupied; the date cell (or report date) is the date.
+      if (hasOccupant && !result.status) result = { status: 'Occupied', date: findDate(dateCell) || fallbackDate, note: remarks || 'Occupant given in the report' };
+      const quarterNo = quarter || allotment?.quarterNo || '';
+      const occupant: ReportOccupant | null =
+        hasOccupant && result.status === 'Occupied'
+          ? {
+              quarterNo,
+              name: occName || allotment?.allotteeName || '',
+              serviceNo: occService || allotment?.serviceNo || '',
+              date: result.date || fallbackDate,
+            }
+          : null;
+
       let problem = '';
-      if (!allotment) problem = 'No current allotment found for this service no. / quarter';
+      if (!allotment && !(occupant && quarterNo)) problem = 'No current allotment found for this service no. / quarter';
       else if (!result.status) problem = remarks ? `Remark not understood: "${remarks}"` : 'No remark';
       else if (result.status === 'Deferment' && !result.date) problem = 'Deferment date not given';
-      else if (result.status === 'Occupied' && allotment.allotmentDate && result.date < allotment.allotmentDate) problem = 'Take-over date is before the allotment date';
-      return { line: idx + 1, serviceNo, quarter, name: get(r, c.name), remarks, allotment, result, problem };
+      else if (result.status === 'Occupied' && allotment?.allotmentDate && result.date < allotment.allotmentDate) problem = 'Take-over date is before the allotment date';
+      return { line: idx + 1, serviceNo, quarter, name: get(r, c.name), remarks, allotment, result, occupant, problem };
     })
-    .filter((l) => l.serviceNo || l.quarter || l.remarks);
+    .filter((l) => l.serviceNo || l.quarter || l.remarks || l.occupant);
 }

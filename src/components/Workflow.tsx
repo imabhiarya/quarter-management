@@ -329,7 +329,7 @@ export function ScrutinyModal({ row, mode, onClose, onDone }: { row: Row; mode: 
       )}
 
       {method === 'auto' && policies && policies.length > 0 && (
-        <div className="mb-4 overflow-hidden rounded-lg border border-slate-200">
+        <div className="mb-4 rounded-lg border border-slate-200">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-brand-50 px-3 py-2">
             <span className="text-sm font-bold text-brand-800">Automatic check against {check?.policy?.title ?? 'the policy'}</span>
             {check && (
@@ -418,7 +418,7 @@ export function DocumentList({ docs }: { docs: Doc[] }) {
   const toast = useToast();
   if (!docs.length) return <p className="rounded-lg border border-dashed border-slate-300 px-3 py-3 text-sm text-slate-500">No documents were uploaded with this application.</p>;
   return (
-    <div className="overflow-hidden rounded-lg border border-slate-200">
+    <div className=" rounded-lg border border-slate-200">
       <div className="bg-brand-50 px-3 py-1.5 text-sm font-bold text-brand-800">Uploaded Documents</div>
       <ul className="divide-y divide-slate-100">
         {docs.map((d, i) => (
@@ -623,7 +623,7 @@ export function BulkOrderModal({ onClose, kind = 'allotment', caseType = '', ini
         />
       </div>
 
-      <div className="mt-4 overflow-hidden rounded-lg border border-slate-200">
+      <div className="mt-4 rounded-lg border border-slate-200">
         <div className="flex items-center justify-between bg-brand-50 px-3 py-2 text-sm">
           <span className="font-bold text-brand-800 capitalize">{noun} ({chosen.length} of {list.length} selected)</span>
           <span className="flex gap-3">
@@ -926,7 +926,10 @@ export function PrintOrderModal({ row, onClose, kind = 'allotment' }: { row: Row
     isAllot ? row.orderNo : `${row.caseType === 'Extension' ? 'EXT' : 'RET'}/${String(row.id).padStart(3, '0')}/${today.slice(0, 4)}`,
   );
   const [date, setDate] = useState<string>(isAllot ? row.allotmentDate : today);
-  const [f, setF] = useState<LetterValue>(emptyLetter(isAllot ? defaultLetterTitle([row]) : defaultRetentionTitle(row.caseType, [])));
+  const [f, setF] = useState<LetterValue>({
+    ...emptyLetter(isAllot ? defaultLetterTitle([row]) : defaultRetentionTitle(row.caseType, [])),
+    reference: isAllot || !row.caseNo ? '' : `Competent Authority's Case No. ${row.caseNo}${row.caseDate ? ` dated ${fmtDate(row.caseDate)}` : ''}`,
+  });
   return (
     <Modal
       title={isAllot ? `Print Allotment Order ${row.orderNo}` : `Print ${row.caseType} Order`}

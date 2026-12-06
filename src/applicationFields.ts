@@ -15,7 +15,7 @@ export const applicationView: FieldDef[] = [
   { name: 'payLevel', label: 'Pay Level' }, { name: 'gradePay', label: 'Grade Pay (₹)' }, { name: 'payCell', label: 'Pay Cell' }, { name: 'basicPay', label: 'Basic Pay (₹)' }, { name: 'payingAuthority', label: 'Paying Authority' },
   { name: 'entitlement', label: 'Entitlement' }, { name: 'categoryRequested', label: 'Accn Requested' }, { name: 'locationRequested', label: 'Location Requested' }, { name: 'accnPool', label: 'Applied Accn Pool' }, { name: 'applicationGround', label: 'Application Ground' }, { name: 'applicationType', label: 'Application Type' }, { name: 'changeReason', label: 'Reason for Change' },
   { name: 'priority', label: 'Priority' }, { name: 'waitingDays', label: 'Waiting Days' }, { name: 'allottedQuarter', label: 'Allotted Quarter' },
-  { name: 'prevQuarterNo', label: 'Prev. Quarter No.' }, { name: 'prevCategory', label: 'Prev. Category' }, { name: 'prevStation', label: 'Prev. Station' },
+  { name: 'prevQuarterNo', label: 'Prev. Quarter No.' }, { name: 'prevCategory', label: 'Prev. Category' }, { name: 'prevStation', label: 'Prev. Location' },
   { name: 'prevFrom', label: 'Prev. Accn From', type: 'date' }, { name: 'prevTo', label: 'Prev. Accn To', type: 'date' }, { name: 'prevReason', label: 'Reason for Vacation' },
   { name: 'prevLocation', label: 'Present Location / Address' },
   { name: 'exServiceman', label: 'Ex-Serviceman' }, { name: 'exServiceNo', label: 'Service No. (Prev.)' }, { name: 'exRank', label: 'Rank (Prev.)' },

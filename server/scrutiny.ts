@@ -1,16 +1,15 @@
 /**
  * Offline policy reading and automatic scrutiny.
  *
- * - extractRules: pulls the text out of a policy PDF and splits it into numbered rules / paras.
+ * - extractPolicy: reads a policy document (PDF, Word, Excel, text or photo) and splits it into numbered rules / paras.
  * - assess: runs the checks the system can verify for an application and, for each,
  *   finds the rule in the active policy that the check corresponds to (by keywords).
  *
- * Nothing leaves this computer. Only text PDFs can be read; scanned images have no text.
+ * Nothing leaves this computer.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { extractText, getDocumentProxy } from 'unpdf';
-import { all, db, isoDate, update, UPLOAD_DIR, type Rec } from './db.ts';
+import { all, isoDate, update, type Rec } from './db.ts';
+import { readDocumentPages } from './documents.ts';
+import { parsePayMatrix, type PayCell } from './payMatrix.ts';
 import { entitlementOf, parseRule4, RULE4_DEFAULT, type EntRow } from '../src/lib/entitlement.ts';
 import { splitParas, paraString, type Para } from './paras.ts';
 
@@ -46,16 +45,7 @@ export function splitRules(text: string): string[] {
     .map((s) => s.slice(0, 1000));
 }
 
-async function pdfPages(fileId: string): Promise<string[]> {
-  const meta = db.prepare('SELECT mime FROM uploads WHERE id = ?').get(fileId) as { mime: string } | undefined;
-  if (!meta) throw new Error('The policy document could not be found. Upload it again.');
-  if (meta.mime !== 'application/pdf') throw new Error('The policy document must be a PDF so that its rules can be read.');
-  const pdf = await getDocumentProxy(new Uint8Array(readFileSync(join(UPLOAD_DIR, fileId))));
-  const { text } = await extractText(pdf, { mergePages: false });
-  return text as string[];
-}
-
-export type PolicyText = { rules: string[]; paras: Para[]; entitlementTable: EntRow[] };
+export type PolicyText = { rules: string[]; paras: Para[]; entitlementTable: EntRow[]; payMatrix: PayCell[] };
 
 /**
  * Reads a policy PDF: every rule and para / sub-rule (Rule 3(1), Rule 3(2) …) with its text,
@@ -63,23 +53,23 @@ export type PolicyText = { rules: string[]; paras: Para[]; entitlementTable: Ent
  * to one entry per numbered paragraph (paras is then empty).
  */
 export async function extractPolicy(fileId: string): Promise<PolicyText> {
-  const pages = await pdfPages(fileId);
+  const pages = await readDocumentPages(fileId);
   const text = pages.join('\n');
   const paras = splitParas(pages);
   const rules = paras.length ? paras.map(paraString) : splitRules(text);
   if (!rules.length)
-    throw new Error('No readable text was found in this PDF. It may be a scanned image; upload a text PDF (e.g. saved from Word).');
-  return { rules, paras, entitlementTable: parseRule4(text) ?? [] };
+    throw new Error('No readable text was found in this document. Upload a Word, Excel or text copy, or a clear JPG / PNG photo of each page.');
+  return { rules, paras, entitlementTable: parseRule4(text) ?? [], payMatrix: parsePayMatrix(pages) };
 }
 
 /** Policies read before rules were split para-wise (or before the Rule 4 table was read): read them again, once. */
 export async function backfillPolicies() {
   for (const p of all('policies')) {
-    if (Array.isArray(p.paras) || !p.document?.fileId) continue;
+    if ((Array.isArray(p.paras) && Array.isArray(p.payMatrix)) || !p.document?.fileId) continue;
     try {
       update('policies', p.id, { ...(await extractPolicy(p.document.fileId)) });
     } catch {
-      update('policies', p.id, { paras: [], entitlementTable: Array.isArray(p.entitlementTable) ? p.entitlementTable : [] });
+      update('policies', p.id, { paras: [], entitlementTable: Array.isArray(p.entitlementTable) ? p.entitlementTable : [], payMatrix: [] });
     }
   }
 }

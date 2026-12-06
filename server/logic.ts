@@ -1,6 +1,6 @@
 import { HTTPException } from 'hono/http-exception';
 import { cleanRule, matchesRule, ruleLabel, type PriorityRule } from '../src/lib/priority.ts';
-import { db, all, get, update, remove, findOne, isoDate, addDays, addYears, daysBetween, type Rec } from './db.ts';
+import { db, all, get, insert, update, remove, findOne, isoDate, addDays, addYears, daysBetween, type Rec } from './db.ts';
 import { assess } from './scrutiny.ts';
 import { paraRef, type Para } from './paras.ts';
 import { DEFAULT_ACCEPTED_TEMPLATE, DEFAULT_ALLOTTED_TEMPLATE, DEFAULT_CANCELLED_TEMPLATE, DEFAULT_RECEIVED_TEMPLATE, DEFAULT_REJECTED_TEMPLATE, DEFAULT_TAKEOVER_TEMPLATE, DEFAULT_WAITING_TEMPLATE } from '../src/lib/notifyTemplates.ts';
@@ -48,6 +48,10 @@ export const DEFAULT_CONFIG = {
   /** Allotment priority, highest first: applicants matching rule 1, then rule 2, …, then everyone else. Empty = seniority only. */
   priorityRules: [] as PriorityRule[],
   organisation: 'CWE Shillong',
+  /** Header branding (Settings → System Configuration). */
+  appName: 'AWAS',
+  appTagline: 'Accommodation',
+  appTitle: 'Govt Married Accommodation Management System',
   office: 'Office of the Barrack Stores Officer (Accommodation)',
   address: 'SE Falls 793011',
   allotmentTenureYears: 3,
@@ -66,6 +70,8 @@ export const DEFAULT_CONFIG = {
   printMarginBottom: 15,
   printMarginLeft: 20,
   takeoverDays: 8,
+  /** 'yes': the Status of a quarter can be changed in the Quarter Register. 'no': only Allotment / Vacation change it. */
+  quarterStatusEditable: 'no',
   letterheadAlign: 'left',
   /** Application numbers are <prefix>/<year>/<0001>; the serial restarts each year. */
   applicationNoPrefix: 'CWE/SHG',
@@ -187,7 +193,7 @@ const REQUIRED: Record<Collection, [string, string][]> = {
   signatories: [['name', 'Name'], ['designation', 'Designation']],
   retentions: [['quarterNo', 'Quarter No.'], ['name', 'Name'], ['serviceNo', 'Service No.'], ['caseType', 'Case Type'], ['fromDate', 'From Date'], ['toDate', 'To Date'], ['reason', 'Grounds']],
   forms: [['title', 'Format Name'], ['document', 'File']],
-  audits: [['refType', 'Type'], ['source', 'Internal / External'], ['receivedFrom', 'Received From'], ['receivedDate', 'Date of Receipt'], ['subject', 'Subject']],
+  audits: [['refType', 'Type'], ['source', 'Internal / External'], ['office', 'Office / Section'], ['receivedFrom', 'Received From'], ['receivedDate', 'Date of Receipt'], ['subject', 'Subject']],
 };
 
 function clean(body: Record<string, unknown>, col: string): Rec {
@@ -235,6 +241,7 @@ function validate(col: Collection, r: Rec) {
     const m = db.prepare('SELECT mime FROM uploads WHERE id = ?').get(r.signature.fileId) as { mime: string } | undefined;
     if (!m || !m.mime.startsWith('image/')) bad('The signature must be a JPG or PNG image.');
   }
+  if (col === 'retentions' && r.reason === 'Other' && !String(r.reasonOther ?? '').trim()) bad('Specify the grounds (Other).');
   if (col === 'retentions' && String(r.remarks ?? '').trim().split(/\s+/).filter(Boolean).length > 10000) bad('Remarks can be at most 10,000 words.');
   const dateOrder: [string, string, string][] = [
     ['fromDate', 'toDate', 'To Date must be after From Date.'],
@@ -261,8 +268,20 @@ export function prepareCreate(col: Collection, body: Record<string, unknown>): R
   switch (col) {
     case 'quarters':
       r.status ||= 'Vacant';
+      // The register is entered by Location; the station used for filters and lookups follows it.
+      r.station ||= String(r.location ?? '');
       r.quarterNo = String(r.quarterNo ?? '').toUpperCase();
       if (findOne('quarters', (q) => q.quarterNo === r.quarterNo)) bad(`Quarter ${r.quarterNo} already exists.`);
+      if (r.status === 'Occupied') {
+        // A quarter already occupied when it is entered: its occupant is recorded, with the date they occupied it (optional).
+        if (!String(r.occupant ?? '').trim()) bad(`Enter the occupant of ${r.quarterNo} (name and rank).`);
+        r.occupant = String(r.occupant).trim();
+        r.occupantServiceNo = String(r.occupantServiceNo ?? '').trim().toUpperCase();
+        r.occupiedSince = String(r.occupiedSince ?? '').trim();
+        r.allotmentDate = r.occupiedSince || today;
+      } else {
+        Object.assign(r, { occupant: '', occupantServiceNo: '', occupiedSince: '', allotmentDate: '', vacationDue: '' });
+      }
       break;
     case 'applications': {
       r.applicationDate ||= today;
@@ -310,9 +329,11 @@ export function prepareCreate(col: Collection, body: Record<string, unknown>): R
       break;
     }
     case 'vacations': {
+      r.quarterNo = String(r.quarterNo ?? '').trim().toUpperCase();
       const q = findOne('quarters', (x) => x.quarterNo === r.quarterNo);
-      if (!q) bad(`Quarter ${r.quarterNo} not found in the register.`);
-      if (q!.status !== 'Occupied') bad(`Quarter ${r.quarterNo} is not occupied.`);
+      if (!q) bad(`Quarter ${r.quarterNo} not found in the Quarter Register.`);
+      // An occupied quarter is marked vacant after saving (afterWrite). A quarter already vacant only gets the record.
+      if (!String(r.prevOccupant ?? '').trim() && q!.status !== 'Occupied') bad(`Enter the previous occupant of ${r.quarterNo}.`);
       r.prevOccupant ||= String(q!.occupant ?? '').replace(/\s*\([^)]*\)\s*$/, '');
       r.serviceNo ||= q!.occupantServiceNo;
       Object.assign(r, { category: q!.category, station: q!.station, subDivision: q!.subDivision, location: q!.location ?? '' });
@@ -375,11 +396,23 @@ export function prepareUpdate(col: Collection, prev: Rec, body: Record<string, u
     // Other records refer to the quarter by its number, so it cannot be renumbered once it has history.
     if (r.quarterNo !== prev.quarterNo && ['allotments', 'vacations', 'retentions'].some((c) => findOne(c, (x) => x.quarterNo === prev.quarterNo)))
       bad(`Quarter ${prev.quarterNo} already has allotment / vacation / retention records and cannot be renumbered.`);
-    // Occupancy only changes through Quarter Allotment / Vacation Report, so the register and the allotments always agree.
-    if (prev.status === 'Occupied' && r.status !== 'Occupied')
-      bad(`${prev.quarterNo} is occupied by ${prev.occupant || 'an allottee'}. To free it, record its vacation in Vacation Report (or cancel the allotment) instead of editing its status.`);
-    if (prev.status !== 'Occupied' && r.status === 'Occupied') bad('A quarter becomes Occupied only when it is allotted in Quarter Allotment.');
-    if (r.status !== 'Occupied') Object.assign(r, { occupant: '', occupantServiceNo: '', allotmentDate: '', vacationDue: '' });
+    // Unless Settings allow it, occupancy only changes through Quarter Allotment / Vacation Report, so the register and the allotments always agree.
+    const editable = getConfig().quarterStatusEditable === 'yes';
+    if (prev.status === 'Occupied' && r.status === 'Occupied') {
+      // The occupant is recorded with the allotment; this form does not change it.
+      Object.assign(r, { occupant: prev.occupant, occupantServiceNo: prev.occupantServiceNo, occupiedSince: prev.occupiedSince, allotmentDate: prev.allotmentDate });
+    } else if (r.status === 'Occupied') {
+      if (!editable) bad('A quarter becomes Occupied only when it is allotted in Quarter Allotment.');
+      if (!String(r.occupant ?? '').trim()) bad(`Enter the occupant of ${r.quarterNo} (name and rank).`);
+      r.occupant = String(r.occupant).trim();
+      r.occupantServiceNo = String(r.occupantServiceNo ?? '').trim().toUpperCase();
+      r.occupiedSince = String(r.occupiedSince ?? '').trim();
+      r.allotmentDate = r.occupiedSince || isoDate();
+    } else {
+      if (prev.status === 'Occupied' && !editable)
+        bad(`${prev.quarterNo} is occupied by ${prev.occupant || 'an allottee'}. To free it, record its vacation in Vacation Report (or cancel the allotment) instead of editing its status.`);
+      Object.assign(r, { occupant: '', occupantServiceNo: '', occupiedSince: '', allotmentDate: '', vacationDue: '' });
+    }
   }
   if (col === 'applications') {
     r.name = String(r.name).toUpperCase();
@@ -441,7 +474,26 @@ function vacateQuarter(no: string, serviceNo?: string) {
   update('quarters', q.id, { status: 'Vacant', occupant: '', occupantServiceNo: '', allotmentDate: '', vacationDue: '' });
 }
 
+/** A quarter made Occupied in the Quarter Register (not through Allotment) gets an allotment record too, so the
+ *  Allotment, Vacation and Occupation pages see the same occupant as the register. */
+function recordRegisterOccupant(rec: Rec) {
+  const date = String(rec.occupiedSince || rec.allotmentDate || isoDate());
+  insert('allotments', {
+    orderNo: nextNumber('allotments', date)!, applicationNo: '', quarterNo: rec.quarterNo, allotmentDate: date, fromDate: date,
+    toDate: addYears(date, Number(getConfig().allotmentTenureYears) || 3), status: 'Allotted',
+    allotteeName: rec.occupant, serviceNo: rec.occupantServiceNo ?? '', rank: '', payLevel: '', allotmentType: 'Fresh',
+    category: rec.category, station: rec.station, subDivision: rec.subDivision,
+    occupationStatus: 'Occupied', occupiedOn: rec.occupiedSince ?? '', takeoverBy: date,
+    remarks: 'Entered in the Quarter Register as already occupied.',
+  });
+}
+
 export function afterWrite(col: Collection, rec: Rec, prev: Rec | null) {
+  if (col === 'quarters' && rec.status === 'Occupied' && (!prev || prev.status !== 'Occupied')) recordRegisterOccupant(rec);
+  // Status changed from Occupied in the register (only when Settings allow it): close the open allotment.
+  if (col === 'quarters' && prev?.status === 'Occupied' && rec.status !== 'Occupied')
+    for (const a of all('allotments'))
+      if (a.quarterNo === rec.quarterNo && a.status === 'Allotted') update('allotments', a.id, { status: 'Vacated', vacatedOn: isoDate() });
   // Corrections to an applicant's details flow to their current allotment and the quarter register.
   if (col === 'applications' && prev) {
     const changed = ['name', 'serviceNo', 'rank', 'payLevel'].some((k) => rec[k] !== prev[k]);

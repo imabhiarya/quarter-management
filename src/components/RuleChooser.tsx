@@ -51,7 +51,7 @@ export function RuleChooser({ rules, paras, chosen, onToggle }: { rules: string[
               {g.head && (
                 <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-brand-100 bg-brand-50 px-2 py-1 text-xs font-bold text-brand-800">
                   <span>{g.head}</span>
-                  {ticked > 0 && <span className="rounded-full bg-brand-700 px-1.5 text-[11px] text-white">{ticked}</span>}
+                  {ticked > 0 && <span className="rounded-full bg-brand-700 px-1.5 text-[14px] text-white">{ticked}</span>}
                 </div>
               )}
               <ul className="space-y-0.5 py-1">

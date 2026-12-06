@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="AWAS logo">
+  <title>AWAS - Married Accommodation</title>
+  <defs>
+    <linearGradient id="awas-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#87143a"/>
+      <stop offset="1" stop-color="#520a22"/>
+    </linearGradient>
+  </defs>
+  <!-- badge -->
+  <rect x="4" y="4" width="112" height="112" rx="28" fill="url(#awas-bg)"/>
+  <circle cx="60" cy="60" r="44" fill="none" stroke="#f5b82e" stroke-width="3" opacity="0.85"/>
+  <!-- house: roof, chimney, walls -->
+  <path d="M28 60 L60 32 L92 60" fill="none" stroke="#f5b82e" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect x="76" y="38" width="7" height="14" fill="#f5b82e"/>
+  <rect x="38" y="60" width="44" height="28" rx="2" fill="#fff7e8"/>
+  <!-- arched door and windows -->
+  <path d="M54 88 V74 a6 6 0 0 1 12 0 V88 Z" fill="#520a22"/>
+  <rect x="44" y="66" width="7" height="7" fill="#f5b82e"/>
+  <rect x="69" y="66" width="7" height="7" fill="#f5b82e"/>
+  <!-- ground line -->
+  <line x1="30" y1="92" x2="90" y2="92" stroke="#f5b82e" stroke-width="3" stroke-linecap="round"/>
+</svg>

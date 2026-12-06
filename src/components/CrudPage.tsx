@@ -43,6 +43,8 @@ export type ColumnDef = {
   bold?: boolean;
   /** Show the value as a link that opens the record's details. */
   opensRecord?: boolean;
+  /** Only in printouts and Excel exports, not on the screen table. */
+  printOnly?: boolean;
   className?: string;
 };
 
@@ -107,7 +109,7 @@ export type ModuleConfig = {
   deleteNote?: ReactNode;
   deleteLabel?: (r: Row) => string;
   headerToolbar?: boolean;
-  importable?: { columns: { key: string; label: string }[]; sample: Record<string, string> };
+  importable?: { columns: { key: string; label: string }[]; sample: Record<string, string>; skipDuplicates?: boolean };
   exportable?: boolean;
   printLabel?: string;
   /** Replaces the standard Print button. */
@@ -225,6 +227,7 @@ function ImportModal({ cfg, onClose, onDone }: { cfg: ModuleConfig; onClose: () 
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
+  const [skipDup, setSkipDup] = useState(true);
   const toast = useToast();
   const imp = cfg.importable!;
 
@@ -257,8 +260,14 @@ function ImportModal({ cfg, onClose, onDone }: { cfg: ModuleConfig; onClose: () 
               setBusy(true);
               setError('');
               try {
-                const r = await api<{ created: number }>(`/c/${cfg.collection}/bulk`, { method: 'POST', body: { create: rows } });
-                toast.success(`${r.created} record(s) imported.`);
+                const r = await api<{ created: number; skipped?: { row: number; key: string; reason: string }[] }>(`/c/${cfg.collection}/bulk`, {
+                  method: 'POST',
+                  body: { create: rows, skipDuplicates: !!imp.skipDuplicates && skipDup },
+                });
+                const skipped = r.skipped ?? [];
+                const list = skipped.slice(0, 8).map((s) => `${s.key} (row ${s.row})`).join(', ');
+                if (skipped.length) toast.success(`${r.created} record(s) imported, ${skipped.length} duplicate skipped: ${list}${skipped.length > 8 ? ' …' : ''}`);
+                else toast.success(`${r.created} record(s) imported.`);
                 onDone();
               } catch (e) {
                 setError(e instanceof Error ? e.message : String(e));
@@ -305,6 +314,14 @@ function ImportModal({ cfg, onClose, onDone }: { cfg: ModuleConfig; onClose: () 
               }}
             />
           </label>
+          {imp.skipDuplicates && (
+            <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm text-slate-800">
+              <input type="checkbox" className="mt-1 size-4 accent-brand-700" checked={skipDup} onChange={(e) => setSkipDup(e.target.checked)} />
+              <span>
+                <b>Skip duplicate quarter numbers</b> (recommended). A quarter no. that already exists in the register, or repeats in this file, is left out and the rest are imported. If unticked, the whole file is rejected when a duplicate is found.
+              </span>
+            </label>
+          )}
         </div>
         <div className="rounded-lg border border-slate-200 p-4">
           <h3 className="mb-1 flex items-center gap-2 font-bold text-brand-700"><Download className="size-4" /> Export to Excel</h3>
@@ -316,7 +333,7 @@ function ImportModal({ cfg, onClose, onDone }: { cfg: ModuleConfig; onClose: () 
       {rows && rows.length > 0 && (
         <div className="mt-4">
           <p className="mb-2 text-sm font-medium text-green-800">{rows.length} row(s) ready to import{rows.length > 5 ? ' — the first 5 are shown below' : ''}:</p>
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
+          <div className="w-full overflow-x-auto rounded-lg border border-slate-200">
             <table className="data-table compact text-sm">
               <thead><tr>{imp.columns.map((c) => <th key={c.key}>{c.label}</th>)}</tr></thead>
               <tbody>{rows.slice(0, 5).map((r, i) => <tr key={i}>{imp.columns.map((c) => <td key={c.key}>{r[c.key] || '—'}</td>)}</tr>)}</tbody>
@@ -635,7 +652,7 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
     </>
   );
 
-  const columns: TableColumn<Row>[] = cfg.columns.map((c) => ({
+  const columns: TableColumn<Row>[] = cfg.columns.filter((c) => !c.printOnly).map((c) => ({
     key: c.key,
     label: c.label,
     className: cx(c.className, (c.date || c.badge) && 'whitespace-nowrap'),
@@ -707,7 +724,7 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
   ) : null;
 
   return (
-    <div className="space-y-4">
+    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3">
       {!embedded && <PageHeader icon={cfg.icon} title={cfg.title} subtitle={cfg.subtitle} actions={cfg.headerToolbar ? toolbar : undefined} />}
 
       {cfg.tabs && (
@@ -742,7 +759,7 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
         </div>
       )}
 
-      <Card className="overflow-hidden">
+      <Card className="flex min-h-0 flex-1 flex-col">
         <DataTable
           columns={columns}
           rows={data.rows}

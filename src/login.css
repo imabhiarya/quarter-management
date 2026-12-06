@@ -640,3 +640,39 @@
 .aw-file span { display: flex; flex-direction: column; color: #2a0612; overflow: hidden; }
 .aw-file b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aw-file small { font-size: 12.5px; color: #7b5a64; }
+
+/* Larger text for the sign-in page: the page is read at a distance and on big screens. */
+.lw-page.aw .aw-title { font-size: clamp(88px, 10.5vw, 168px); }
+.lw-page.aw .aw-sub { font-size: clamp(28px, 2.7vw, 42px); }
+.lw-page.aw .aw-chip { font-size: 17px; padding: 9px 18px; gap: 10px; }
+.lw-page.aw .aw-chip svg { width: 20px; height: 20px; }
+.lw-page.aw .aw-rule { width: 200px; }
+.lw-page.aw .aw-flow { max-width: 900px; }
+.lw-page.aw .aw-flow li { font-size: clamp(16px, 1.45vw, 22px); gap: 12px; }
+.lw-page.aw .aw-flow small { font-size: 0.9em; }
+.lw-page.aw .aw-flow .dot { width: 84px; height: 84px; }
+.lw-page.aw .aw-flow .dot svg { width: 36px; height: 36px; }
+.lw-page.aw .aw-card { max-width: 560px; }
+.lw-page.aw .aw-card-head { padding: 26px 36px 4px; gap: 6px; }
+.lw-page.aw .aw-key { width: 76px; height: 76px; }
+.lw-page.aw .aw-key svg { width: 34px; height: 34px; }
+.lw-page.aw .aw-card-head h3 { font-size: 34px; margin-top: 6px; }
+.lw-page.aw .aw-card-head p { font-size: 19px; }
+.lw-page.aw .aw-card form { gap: 18px; padding: 20px 36px 26px; }
+.lw-page.aw .aw-field input { height: 64px; font-size: 20px; padding: 22px 56px 6px 56px; }
+.lw-page.aw .aw-field label { left: 56px; font-size: 19px; }
+.lw-page.aw .aw-field input:focus + label, .lw-page.aw .aw-field input:not(:placeholder-shown) + label { font-size: 14px; top: 16px; }
+.lw-page.aw .aw-field > svg, .lw-page.aw .aw-field .aw-ico { width: 24px; height: 24px; left: 18px; }
+.lw-page.aw .aw-eye { width: 46px; height: 46px; right: 8px; }
+.lw-page.aw .aw-eye svg { width: 24px; height: 24px; }
+.lw-page.aw .aw-row, .lw-page.aw .aw-link { font-size: 18px; }
+.lw-page.aw .aw-row input { width: 22px; height: 22px; }
+.lw-page.aw .aw-hint { font-size: 17px; }
+.lw-page.aw .aw-msg { font-size: 18px; padding: 13px 16px; }
+.lw-page.aw .aw-btn { height: 64px; font-size: 23px; border-radius: 14px; }
+.lw-page.aw .aw-btn svg { width: 24px; height: 24px; }
+.lw-page.aw .aw-alt { font-size: 18px; }
+.lw-page.aw .aw-trust { padding: 14px 20px 18px; }
+.lw-page.aw .aw-trust span { font-size: 16px; padding: 8px 14px; gap: 8px; }
+.lw-page.aw .aw-trust svg { width: 18px; height: 18px; }
+.lw-page.aw .lw-foot { font-size: 17px; }

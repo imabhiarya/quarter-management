@@ -14,14 +14,17 @@ import { currentMonth, currentYear, fmtDate, fmtDateTime, isoDate, MONTH_OPTIONS
 import { CrudPage, type ModuleConfig, type FilterDef, type ActionDef, type ColumnDef } from './components/CrudPage';
 import { FileLink, type FieldDef } from './components/Form';
 import { Badge, Button } from './components/ui';
-import { AllotPanel } from './components/AllotPanel';
+import { AllotPanel, ChangeQuarterModal } from './components/AllotPanel';
 import { TakeoverImportModal } from './components/TakeoverImport';
 import { printApplication } from './lib/printApplication';
+import { printExchangeOrder } from './lib/printExchange';
+import { MutualExchangeModal } from './components/MutualExchangeModal';
 import { applicationView } from './applicationFields';
 import { signatoryFields } from './signatoryFields';
 import { ApplicationLink } from './components/ApplicationViewer';
 import { QuarterLink, QuarterText } from './components/QuarterViewer';
 import { getScrutinyMode } from './lib/scrutinyMode';
+import { groundsLabel } from './lib/grounds';
 import { StatusModal, ReorderModal, ScrutinyModal, ScrutinyModeBar, DocumentsModal, BulkOrderModal, PrintOrderModal, OccupationModal, PrintProceedingsModal, ReturnAllotmentModal } from './components/Workflow';
 
 const WAITING = 'Eligible,Recommended';
@@ -49,16 +52,17 @@ const yearFilter = (field: string, required = true): FilterDef => ({
   name: 'year', label: 'Year', param: `prefix_${field}`, options: yearOptions(), required, default: required ? currentYear : undefined, allLabel: 'All Years',
 });
 
-const withService = (name: string, no: string) => (r: Row) => (r[name] ? `${r[name]}${r[no] ? ` (${r[no]})` : ''}` : '—');
+const withService = (name: string, no: string) => (r: Row) => (r[name] ? `${r[no] ? `${r[no]} ` : ''}${r[name]}` : '—');
 const rankName = (r: Row) => `${r.rank && r.rank !== 'Civilian' ? `${r.rank} ` : ''}${r.name}`;
 
 /* Shared lookups */
-const quarterLookup = (status: string, fill: (r: Row) => Record<string, unknown>): FieldDef['lookup'] => ({
+const quarterLookup = (status: string, fill: (r: Row) => Record<string, unknown>): NonNullable<FieldDef['lookup']> => ({
   collection: 'quarters',
   query: { status },
   value: 'quarterNo',
   label: (r) => `${r.quarterNo} · ${r.category} · ${r.station}${r.location ? ` · ${r.location}` : ''}${r.occupant ? ` · ${r.occupant}` : ''}`,
   fill,
+  searchable: true,
 });
 const occupantName = (r: Row) => String(r.occupant ?? '').replace(/\s*\([^)]*\)\s*$/, '');
 
@@ -125,6 +129,7 @@ export const quarterRegister: ModuleConfig = {
       { key: 'plinthArea', label: 'Plinth Area (sq m)' },
     ],
     sample: { quarterNo: 'QTR-501', category: 'Type II', accnPool: 'Defence Pool', station: 'Station A', subDivision: 'SD-I', location: 'Station Colony', status: 'Vacant', block: 'Block A', plinthArea: '60' },
+    skipDuplicates: true,
   },
   filters: [
     { name: 'quarterSearch', label: 'Quarter No. / Occupant', type: 'text', param: 'search_quarterNo,occupant,occupantServiceNo', placeholder: 'e.g. QTR-101 or 101, name, service no.' },
@@ -163,12 +168,14 @@ export const quarterRegister: ModuleConfig = {
     { name: 'quarterNo', label: 'Quarter No.', required: true, uppercase: true, placeholder: 'e.g. QTR-501' },
     { name: 'category', label: 'Category', type: 'select', options: 'categories', required: true },
     { name: 'accnPool', label: 'Accn Pool', type: 'select', options: 'accnPools', required: true },
-    { name: 'station', label: 'Station / Location', type: 'select', options: 'stations', required: true },
+    { name: 'location', label: 'Location', type: 'select', options: 'locations', required: true, hint: 'Matches the location applicants choose (Settings → Master Data → Accommodation Locations).' },
     { name: 'subDivision', label: 'Sub-Division', type: 'select', options: 'subDivisions', required: true },
-    { name: 'location', label: 'Location', type: 'select', options: 'locations', hint: 'Matches the location applicants choose (Settings → Master Data → Accommodation Locations).' },
     { name: 'block', label: 'Block / Address' },
     { name: 'plinthArea', label: 'Plinth Area (sq m)', type: 'number' },
-    { name: 'status', label: 'Status', type: 'select', options: ['Vacant', 'Under Repair', 'Occupied'], required: true, hint: 'Occupied is set by Quarter Allotment and cleared by Vacation Report; it cannot be changed here.' },
+    { name: 'status', label: 'Status', type: 'select', options: ['Vacant', 'Under Repair', 'Occupied'], required: true, unlockedByConfig: 'quarterStatusEditable', hint: 'Occupied is set by Quarter Allotment and cleared by Vacation Report. It can be changed here on edit only if Settings → System Configuration → Quarter Status Editable is Yes.' },
+    { name: 'occupant', label: 'Occupant (Name & Rank)', showWhen: (v) => v.status === 'Occupied', requiredWhen: (v) => v.status === 'Occupied', placeholder: 'e.g. Sh. Ramesh Kumar (Sgt)' },
+    { name: 'occupantServiceNo', label: 'Occupant Service No.', uppercase: true, showWhen: (v) => v.status === 'Occupied' },
+    { name: 'occupiedSince', label: 'Occupied Since (optional)', type: 'date', showWhen: (v) => v.status === 'Occupied', hint: 'The date the occupant took over. Leave blank if not known.' },
     { name: 'remarks', label: 'Remarks', type: 'textarea', span: 2 },
   ],
   viewFields: [
@@ -206,7 +213,7 @@ export const vacationReport: ModuleConfig = {
     { key: 'quarterNo', label: 'Quarter No.', render: (r) => <QuarterLink no={r.quarterNo} /> },
     { key: 'location', label: 'Location', text: (r) => r.location || '—' },
     { key: 'category', label: 'Category' },
-    { key: 'prevOccupant', label: 'Previous Occupant (Name & Service No.)', text: withService('prevOccupant', 'serviceNo') },
+    { key: 'prevOccupant', label: 'Previous Occupant (Service No. & Name)', text: withService('prevOccupant', 'serviceNo') },
     { key: 'vacationDate', label: 'Vacation Date', date: true },
     { key: 'reason', label: 'Reason' },
     { key: 'status', label: 'Status', badge: true },
@@ -214,8 +221,8 @@ export const vacationReport: ModuleConfig = {
   fields: [
     {
       name: 'quarterNo', label: 'Quarter No.', type: 'lookup', required: true, lockedOnEdit: true, span: 2,
-      lookup: quarterLookup('Occupied', (q) => ({ prevOccupant: occupantName(q), serviceNo: q.occupantServiceNo, category: q.category, station: q.station, subDivision: q.subDivision })),
-      hint: 'Only occupied quarters are listed. Saving marks the quarter vacant.',
+      lookup: { ...quarterLookup('Occupied', (q) => ({ prevOccupant: occupantName(q), serviceNo: q.occupantServiceNo, category: q.category, station: q.station, subDivision: q.subDivision })), allowManual: true },
+      hint: 'Pick an occupied quarter from the list, or type the quarter no. manually. Saving marks an occupied quarter vacant; a quarter already vacant only gets the record.',
     },
     { name: 'prevOccupant', label: 'Previous Occupant', required: true },
     { name: 'serviceNo', label: 'Service No.' },
@@ -276,10 +283,11 @@ export const applicantRegister: ModuleConfig = {
   ],
   columns: [
     { key: 'applicationNo', label: 'Application No.', className: 'whitespace-nowrap', render: (r) => <ApplicationLink no={r.applicationNo} /> },
-    { key: 'applicationDate', label: 'Application Date', date: true },
     { key: 'serviceNo', label: 'Service No.' },
-    { key: 'rank', label: 'Rank' },
     { key: 'name', label: 'Name' },
+    { key: 'rank', label: 'Rank' },
+    { key: 'trade', label: 'Trade', text: (r) => r.trade || '—' },
+    { key: 'applicationDate', label: 'Application Date', date: true },
     { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
     { key: 'payLevel', label: 'Pay Level / Grade Pay / Basic Pay', text: payText, render: (r) => <PayInfo row={r} /> },
     { key: 'categoryRequested', label: 'Category Requested' },
@@ -297,6 +305,8 @@ export const applicantRegister: ModuleConfig = {
       label: 'Print Application', icon: Printer, tone: 'brand',
       run: (ctx, r) => printApplication(r!, Array.isArray(r!.documents) ? r!.documents : [], r!.applicationNo, r!.applicationDate).catch(ctx.toast.error),
     },
+    { label: 'Approve Mutual Exchange', icon: ClipboardCheck, tone: 'brand', write: true, show: (r) => r.applicationType === 'Mutual Exchange' && !r.exchangeApproval, run: (ctx, r) => ctx.open((close) => <MutualExchangeModal app={r!} onClose={close} onDone={() => (close(), ctx.reload())} />) },
+    { label: 'Print Exchange Orders', icon: Printer, show: (r) => !!r.exchangeApproval, run: (ctx, r) => printExchangeOrder(r!).catch(ctx.toast.error) },
     { label: 'Documents', icon: Paperclip, run: (ctx, r) => ctx.open((close) => <DocumentsModal row={r!} onClose={close} />) },
     { label: 'Inform Applicant', icon: Mail, show: (r) => r.status !== 'Withdrawn', run: (ctx, r) => ctx.open((close) => <InformModal app={r!} onClose={close} />) },
   ],
@@ -348,8 +358,8 @@ export const policies: ModuleConfig = {
   fields: [
     { name: 'title', label: 'Policy Name', required: true, span: 2, placeholder: 'e.g. Station Married Accommodation Allotment Rules 2026' },
     {
-      name: 'document', label: 'Policy Document (PDF)', type: 'file', span: 2, required: true,
-      hint: 'The rules are read from the PDF automatically when you save. Use a text PDF (e.g. saved from Word); scanned images cannot be read.',
+      name: 'document', label: 'Policy Document', type: 'file', readable: true, span: 2, required: true,
+      hint: 'PDF, Word (.docx), Excel (.xlsx / .csv), text, or a JPG / PNG photo. The rules are read from the file automatically when you save (photos are read by OCR on this computer; check the rule count after saving).',
     },
   ],
   viewFields: [
@@ -445,10 +455,11 @@ export const applicationScrutiny: ModuleConfig = {
   ],
   columns: [
     { key: 'applicationNo', label: 'Application No.', className: 'whitespace-nowrap', render: (r) => <ApplicationLink no={r.applicationNo} /> },
-    { key: 'applicationDate', label: 'Application Date', date: true },
     { key: 'serviceNo', label: 'Service No.' },
-    { key: 'rank', label: 'Rank', text: (r) => r.rank || '—' },
     { key: 'name', label: 'Name' },
+    { key: 'rank', label: 'Rank', text: (r) => r.rank || '—' },
+    { key: 'trade', label: 'Trade', text: (r) => r.trade || '—' },
+    { key: 'applicationDate', label: 'Application Date', date: true },
     { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
     { key: 'payLevel', label: 'Pay Level / Grade Pay / Basic Pay', text: payText, render: (r) => <PayInfo row={r} /> },
     { key: 'locationRequested', label: 'Location Applied For', text: (r) => r.locationRequested || '—' },
@@ -463,6 +474,7 @@ export const applicationScrutiny: ModuleConfig = {
       ),
     },
     { key: 'applicationGround', label: 'Ground', text: (r) => r.applicationGround || '—' },
+    { key: 'applicationType', label: 'Type of Application', text: (r) => r.applicationType || '—' },
     {
       key: 'documents',
       label: 'Documents',
@@ -569,17 +581,17 @@ export const waitingList: ModuleConfig = {
     { name: 'locationRequested', label: 'Location', options: 'locations', allLabel: 'All Locations' },
     { name: 'accnPool', label: 'Accn Pool', options: 'accnPools', allLabel: 'All Pools' },
     { name: 'applicationGround', label: 'Ground', options: 'applicationGrounds', allLabel: 'All Grounds' },
-    { name: 'applicationType', label: 'Application Type', options: ['Fresh', 'Change of Accn'], allLabel: 'All Types' },
+    { name: 'applicationType', label: 'Application Type', options: ['Fresh', 'Change of Accn', 'Mutual Exchange'], allLabel: 'All Types' },
     { name: 'priorityGroup', label: 'Priority', optionsFrom: '/priority-options', allLabel: 'All Priorities' },
   ],
   columns: [
     { key: 'applicationNo', label: 'Application No.', className: 'whitespace-nowrap', render: (r) => <ApplicationLink no={r.applicationNo} /> },
-    { key: 'applicationDate', label: 'Application Date', date: true },
     { key: 'serviceNo', label: 'Service No.' },
-    { key: 'rank', label: 'Rank' },
     { key: 'name', label: 'Name' },
-    { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
+    { key: 'rank', label: 'Rank' },
     { key: 'trade', label: 'Trade' },
+    { key: 'applicationDate', label: 'Application Date', date: true },
+    { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
     { key: 'payLevel', label: 'Pay Level / Grade Pay / Basic Pay', text: payText, render: (r) => <PayInfo row={r} /> },
     { key: 'dateOfEnrolment', label: 'Date of Enrolment', date: true },
     { key: 'categoryRequested', label: 'Category Requested' },
@@ -664,7 +676,7 @@ export const quarterAllotment: ModuleConfig = {
     { key: 'quarterNo', label: 'Quarter No.', render: (r) => <QuarterLink no={r.quarterNo} /> },
     { key: 'category', label: 'Category' },
     allottedLocationColumn,
-    { key: 'allotteeName', label: 'Allotted To (Name & Service No.)', text: withService('allotteeName', 'serviceNo') },
+    { key: 'allotteeName', label: 'Allotted To (Service No. & Name)', text: withService('allotteeName', 'serviceNo') },
     { key: 'payLevel', label: 'Pay Level' },
     { key: 'allotmentType', label: 'Allotment Type' },
     { key: 'fromDate', label: 'From Date', date: true },
@@ -708,6 +720,7 @@ export const quarterAllotment: ModuleConfig = {
   rowActions: [
     { label: 'Print Order', icon: Printer, run: (ctx, r) => ctx.open((close) => <PrintOrderModal row={r!} onClose={close} />) },
     { label: 'View Proceedings', icon: ScrollText, tone: 'brand', run: (ctx, r) => ctx.navigate(`/proceedings?search=${encodeURIComponent(r!.orderNo)}`) },
+    { label: 'Change Quarter', icon: KeyRound, tone: 'brand', write: true, labelled: true, show: (r) => r.status === 'Allotted', run: (ctx, r) => ctx.open((close) => <ChangeQuarterModal row={r!} onClose={close} onDone={() => (close(), ctx.reload())} />) },
   ],
   deleteLabel: (r) => r.orderNo,
 };
@@ -740,7 +753,7 @@ export const quarterOccupation: ModuleConfig = {
   columns: [
     { key: 'orderNo', label: 'Order No.', className: 'whitespace-nowrap', opensRecord: true },
     { key: 'allotmentDate', label: 'Allotted On', date: true },
-    { key: 'allotteeName', label: 'Allottee (Name & Service No.)', text: withService('allotteeName', 'serviceNo') },
+    { key: 'allotteeName', label: 'Allottee (Service No. & Name)', text: withService('allotteeName', 'serviceNo') },
     { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
     { key: 'quarterNo', label: 'Quarter', text: (r) => `${r.quarterNo} (${r.category})`, render: (r) => <QuarterLink no={r.quarterNo} suffix={`(${r.category})`} /> },
     allottedLocationColumn,
@@ -822,7 +835,7 @@ export const allotmentOrders: ModuleConfig = {
     { key: 'orderNo', label: 'Order No.', className: 'whitespace-nowrap', opensRecord: true },
     { key: 'allotmentDate', label: 'Order Date', date: true },
     { key: 'proceedingsNo', label: 'Proceedings No.', className: 'whitespace-nowrap', text: (r) => r.proceedingsNo || '—' },
-    { key: 'allotteeName', label: 'Allottee (Name & Service No.)', text: withService('allotteeName', 'serviceNo') },
+    { key: 'allotteeName', label: 'Allottee (Service No. & Name)', text: withService('allotteeName', 'serviceNo') },
     { key: 'officeName', label: 'Office Name', text: (r) => r.officeName || '—' },
     { key: 'quarterNo', label: 'Quarter No.', render: (r) => <QuarterLink no={r.quarterNo} /> },
     { key: 'category', label: 'Category' },
@@ -1000,10 +1013,10 @@ export const retention: ModuleConfig = {
     },
   ],
   columns: [
-    { key: 'name', label: 'Name & Service No.', text: withService('name', 'serviceNo') },
+    { key: 'name', label: 'Service No. & Name', text: withService('name', 'serviceNo') },
     { key: 'quarterNo', label: 'Quarter No.', render: (r) => <QuarterLink no={r.quarterNo} /> },
     { key: 'caseType', label: 'Case Type' },
-    { key: 'reason', label: 'Grounds', text: (r) => r.reason || '—' },
+    { key: 'reason', label: 'Grounds', text: (r) => groundsLabel(r) || '—' },
     {
       key: 'policyRuleShort', label: 'Authority / Rule',
       text: (r) => (r.policyTitle ? `${r.policyRuleShort ? `${r.policyRuleShort}, ` : ''}${r.policyTitle}` : '—'),
@@ -1033,9 +1046,12 @@ export const retention: ModuleConfig = {
     { name: 'serviceNo', label: 'Service No.', required: true },
     { name: 'caseType', label: 'Case Type', type: 'select', options: ['Retention', 'Extension'], required: true },
     { name: 'status', label: 'Status', type: 'select', options: RETENTION_STATUSES, required: true, hint: 'Approval extends the quarter’s vacation due date.' },
+    { name: 'caseNo', label: "Competent Authority's Case No.", showWhen: (v) => v.status === 'Approved' || v.status === 'Rejected', requiredWhen: (v) => v.status === 'Approved' || v.status === 'Rejected', placeholder: 'Noting / case no. of the competent authority' },
+    { name: 'caseDate', label: "Competent Authority's Case Date", type: 'date', showWhen: (v) => v.status === 'Approved' || v.status === 'Rejected', requiredWhen: (v) => v.status === 'Approved' || v.status === 'Rejected' },
     { name: 'fromDate', label: 'From Date', type: 'date', required: true },
     { name: 'toDate', label: 'To Date', type: 'date', required: true },
     { name: 'reason', label: 'Grounds', type: 'select', options: 'retentionGrounds', required: true, span: 2 },
+    { name: 'reasonOther', label: 'Specify Grounds', span: 2, showWhen: (v) => v.reason === 'Other', requiredWhen: (v) => v.reason === 'Other', placeholder: 'Type the grounds of retention / extension' },
     { name: 'policyBasis', label: 'Authority / Rule applied', type: 'policyBasis', span: 2, hint: 'The policy (e.g. SRO 308) and the rule / para under which the retention or extension is granted. Printed on the order.' },
     { name: 'remarks', label: 'Remarks', type: 'textarea', span: 2, maxWords: 10000, rows: 10, placeholder: 'Detailed remarks / justification (up to 10,000 words)' },
     { name: 'documents', label: 'Supporting Documents', type: 'documents', span: 2, addLabel: 'Add Document' },
@@ -1077,6 +1093,7 @@ export const audits: ModuleConfig = {
   filters: [
     { name: 'refType', label: 'Type', options: 'auditTypes', allLabel: 'All Types' },
     { name: 'source', label: 'Internal / External', options: ['Internal', 'External'], allLabel: 'Internal & External' },
+    { name: 'office', label: 'Office / Section', type: 'text', param: 'search_office', placeholder: 'Any office (part of name)' },
     { ...yearFilter('receivedDate', false), overriddenBy: 'search' },
     { name: 'search', label: 'Search', type: 'text', param: 'search_auditNo,referenceNo,subject,receivedFrom,applicantName,points', placeholder: 'Ref. no., subject, from, applicant or para text (all years)' },
   ],
@@ -1092,6 +1109,7 @@ export const audits: ModuleConfig = {
         </span>
       ),
     },
+    { key: 'office', label: 'Office / Section', text: (r) => r.office || '—', render: (r) => <span className="whitespace-nowrap">{r.office || <span className="text-slate-400">—</span>}</span> },
     { key: 'receivedFrom', label: 'Received From / Their Ref.', text: (r) => `${r.receivedFrom}${r.referenceNo ? ` · ${r.referenceNo}` : ''}${r.referenceDate ? ` dt ${fmtDate(r.referenceDate)}` : ''}`, render: (r) => <span>{r.receivedFrom}{r.referenceNo && <span className="block text-xs text-slate-600">{r.referenceNo}{r.referenceDate ? ` dt ${fmtDate(r.referenceDate)}` : ''}</span>}</span> },
     { key: 'subject', label: 'Subject', render: (r) => <span className="block max-w-80">{r.subject}{r.applicantName && <span className="block text-xs text-slate-600">{r.applicantName}</span>}</span> },
     { key: 'receivedDate', label: 'Received On', date: true },
@@ -1125,6 +1143,7 @@ export const audits: ModuleConfig = {
   fields: [
     { name: 'refType', label: 'Type', type: 'select', options: 'auditTypes', required: true },
     { name: 'source', label: 'Internal / External', type: 'select', options: ['Internal', 'External'], required: true },
+    { name: 'office', label: 'Office / Section', type: 'officePicker', required: true, span: 2, showWhen: (v) => v.source === 'Internal' || v.source === 'External', hint: 'Internal: the section of our office that the case came from. External: the office or authority that sent it. Use Add to put a new name on the list, or Remove to take one off.' },
     { name: 'receivedFrom', label: 'Received From', required: true, span: 2, placeholder: 'e.g. CDA Audit Party, CPIO / Appellate Authority, DPG (CP GRAM), Internal Audit Cell' },
     { name: 'referenceNo', label: 'Their Ref. / Letter / Registration No.', placeholder: 'e.g. RTI No. 123/2026, Audit Para 4, PMOPG/E/2026/0001' },
     { name: 'referenceDate', label: 'Their Ref. Date', type: 'date' },
@@ -1144,7 +1163,7 @@ export const audits: ModuleConfig = {
   ],
   viewFields: [
     { name: 'auditNo', label: 'Our Ref.' }, { name: 'refType', label: 'Type' }, { name: 'source', label: 'Internal / External' },
-    { name: 'receivedFrom', label: 'Received From' }, { name: 'referenceNo', label: 'Their Ref. No.' }, { name: 'referenceDate', label: 'Their Ref. Date', type: 'date' },
+    { name: 'office', label: 'Office / Section' }, { name: 'receivedFrom', label: 'Received From' }, { name: 'referenceNo', label: 'Their Ref. No.' }, { name: 'referenceDate', label: 'Their Ref. Date', type: 'date' },
     { name: 'receivedDate', label: 'Date of Receipt', type: 'date' }, { name: 'dueDate', label: 'Reply Due By', type: 'date' }, { name: 'status', label: 'Status' },
     { name: 'applicantName', label: 'Applicant / Complainant', span: 2 }, { name: 'subject', label: 'Subject', span: 2 },
     { name: 'points', label: 'Paras – Observation and Reply', type: 'paraReplies', span: 2 },

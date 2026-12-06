@@ -1,6 +1,14 @@
 @import 'tailwindcss';
 
 @theme {
+  /* Larger text across the app (about 35% above the Tailwind defaults) so it reads well on every screen. */
+  --text-xs: 0.9375rem;
+  --text-sm: 1.0625rem;
+  --text-base: 1.1875rem;
+  --text-lg: 1.3125rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
+  --text-3xl: 2.375rem;
   --font-sans: 'Noto Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --color-brand-50: #fcf2f5;
   --color-brand-100: #f8e1e8;
@@ -41,7 +49,7 @@ body {
     @apply border-red-700 bg-red-700 text-white hover:bg-red-800;
   }
   .input {
-    @apply block h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-[15px] text-slate-900 shadow-xs placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100;
+    @apply block h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-[17px] text-slate-900 shadow-xs placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100;
   }
   textarea.input {
     @apply h-auto py-2;
@@ -50,10 +58,10 @@ body {
     @apply border-red-500 ring-2 ring-red-500/15;
   }
   .data-table {
-    @apply w-full border-collapse text-[15px];
+    @apply w-full border-collapse text-[21px];
   }
   .data-table th {
-    @apply border-b border-brand-200 bg-brand-100/80 px-3 py-2.5 text-left text-sm font-bold text-slate-900;
+    @apply border-b border-brand-200 bg-brand-100/80 px-3 py-3 text-left text-[19px] font-bold text-slate-900;
   }
   .data-table td {
     @apply border-b border-slate-100 px-3 py-2.5 align-middle;
@@ -105,22 +113,22 @@ body {
 
 /* ---------- Sidebar menu: bigger, bold, animated ---------- */
 .side-section {
-  margin: 14px 10px 6px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase;
+  margin: 16px 10px 6px; font-size: 13px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase;
   color: #9f7b89; display: flex; align-items: center; gap: 8px;
   animation: side-in 0.45s calc(var(--i) * 40ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 .side-section::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, rgba(159, 123, 137, 0.35), transparent); }
 .side-link {
   position: relative; isolation: isolate; overflow: hidden;
-  display: flex; align-items: center; gap: 12px; padding: 7px 12px 7px 7px; margin: 2px 0; border-radius: 14px;
-  font-size: 15px; font-weight: 650; letter-spacing: 0.005em; color: #3b1a26;
+  display: flex; align-items: center; gap: 14px; padding: 10px 14px 10px 9px; margin: 3px 0; border-radius: 14px;
+  font-size: 21px; font-weight: 650; letter-spacing: 0.005em; color: #3b1a26;
   transition: color 0.2s, transform 0.2s, box-shadow 0.25s, background-color 0.2s;
   animation: side-in 0.45s calc(var(--i) * 40ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
 }
 .side-link > * { position: relative; z-index: 1; }
 /* Icon sits in a tile of the page's own colour */
 .side-link .side-ico {
-  display: grid; place-items: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: 11px; color: #fff;
+  display: grid; place-items: center; flex-shrink: 0; width: 46px; height: 46px; border-radius: 13px; color: #fff;
   background: linear-gradient(135deg, var(--c1), var(--c2));
   box-shadow: 0 4px 10px -3px var(--c1), inset 0 1px 0 rgba(255, 255, 255, 0.35);
   transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -161,3 +169,17 @@ body {
   60% { transform: rotate(8deg); }
   80% { transform: rotate(-4deg); }
 }
+
+/* Header and sidebar stay in place; only the page area scrolls, with its scrollbars at the window edges. */
+@media print {
+  .app-shell { height: auto !important; overflow: visible !important; }
+  .app-shell main { overflow: visible !important; }
+}
+
+/* Page area: the horizontal bar at the bottom is always visible and easy to grab. */
+.page-scroll { scrollbar-color: #87143a #f8e1e8; scrollbar-width: auto; }
+.page-scroll::-webkit-scrollbar { width: 12px; height: 14px; }
+.page-scroll::-webkit-scrollbar-track { background: #f8e1e8; border-radius: 8px; }
+.page-scroll::-webkit-scrollbar-thumb { background: linear-gradient(90deg, #b43a60, #87143a); border-radius: 8px; border: 2px solid #f8e1e8; }
+.page-scroll::-webkit-scrollbar-thumb:hover { background: #6f0f2f; }
+.page-scroll::-webkit-scrollbar-corner { background: #f8e1e8; }

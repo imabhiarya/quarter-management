@@ -1,5 +1,6 @@
 import { api, getToken, type Row } from './api';
 import { esc, printHtml } from './exporters';
+import { groundsLabel } from './grounds';
 import { fmtDate } from './format';
 
 export type Signatory = Row & { name: string; designation: string; forLine?: string; signature?: { fileId: string; fileName: string } | null };
@@ -106,17 +107,22 @@ const TABLES: Record<LetterKind, { endpoint: string; notesKey: keyof Config; hea
   allotment: {
     endpoint: '/allotments/letter',
     notesKey: 'allotmentNotes',
-    head: '<th style="width:34px">S.No</th><th>MES / Service No.</th><th>Rank / Trade</th><th>Name</th><th>Unit</th><th>Qtr No, Type &amp; Location</th><th style="width:90px">Remarks</th>',
-    row: (r, i) => `<td>${i + 1}</td><td>${esc(r.serviceNo ?? '—')}</td><td>${esc(rankTrade(r))}</td><td>${esc(r.allotteeName)}</td><td>${esc(r.officeName || '—')}</td>${qtrCell(r)}<td>${esc(letterRemarks(r))}</td>`,
+    head: '<th style="width:34px">S.No</th><th>MES / Service No.</th><th>Name</th><th>Rank / Trade</th><th>Unit</th><th>Qtr No, Type &amp; Location</th><th style="width:90px">Remarks</th>',
+    row: (r, i) => `<td>${i + 1}</td><td>${esc(r.serviceNo ?? '—')}</td><td>${esc(r.allotteeName)}</td><td>${esc(rankTrade(r))}</td><td>${esc(r.officeName || '—')}</td>${qtrCell(r)}<td>${esc(letterRemarks(r))}</td>`,
   },
   retention: {
     endpoint: '/retentions/letter',
     notesKey: 'retentionNotes',
-    head: '<th style="width:34px">S.No</th><th>MES / Service No.</th><th>Rank / Trade</th><th>Name</th><th>Unit</th><th>Qtr No, Type &amp; Location</th><th>Case</th><th>Period Sanctioned</th><th>Grounds &amp; Authority</th>',
+    head: '<th style="width:34px">S.No</th><th>MES / Service No.</th><th>Name</th><th>Rank / Trade</th><th>Unit</th><th>Qtr No, Type &amp; Location</th><th>Case</th><th>Period Sanctioned</th><th>Grounds &amp; Authority</th>',
     row: (r, i) =>
-      `<td>${i + 1}</td><td>${esc(r.serviceNo ?? '—')}</td><td>${esc(rankTrade(r))}</td><td>${esc(r.name)}</td><td>${esc(r.officeName || '—')}</td>${qtrCell(r)}<td>${esc(r.caseType)}${r.status && r.status !== 'Approved' ? `<br><b>(${esc(r.status)})</b>` : ''}</td><td style="white-space:nowrap">${fmtDate(r.fromDate)}<br>to ${fmtDate(r.toDate)}</td><td>${esc(r.reason ?? '')}${r.policyTitle ? `<br><span style="font-size:.92em">Under ${r.policyRuleShort ? `${esc(r.policyRuleShort)} of ` : ''}<b>${esc(r.policyTitle)}</b></span>` : ''}</td>`,
+      `<td>${i + 1}</td><td>${esc(r.serviceNo ?? '—')}</td><td>${esc(r.name)}</td><td>${esc(rankTrade(r))}</td><td>${esc(r.officeName || '—')}</td>${qtrCell(r)}<td>${esc(r.caseType)}${r.status && r.status !== 'Approved' ? `<br><b>(${esc(r.status)})</b>` : ''}</td><td style="white-space:nowrap">${fmtDate(r.fromDate)}<br>to ${fmtDate(r.toDate)}</td><td>${esc(groundsLabel(r))}${r.policyTitle ? `<br><span style="font-size:.92em">Under ${r.policyRuleShort ? `${esc(r.policyRuleShort)} of ` : ''}<b>${esc(r.policyTitle)}</b></span>` : ''}</td>`,
   },
 };
+
+/** Acknowledgement the applicant signs on the order, one line per case. */
+function ackBlock(rows: Row[]): string {
+  return `<div style="margin-top:16px;border-top:1px solid #333;padding-top:6px;font-size:12px"><b>Acknowledgement of the applicant</b>${rows.map((r) => `<div style="margin:10px 0">I, ${esc(rankTrade(r))} ${esc(r.name)} (Service No. ${esc(r.serviceNo ?? '—')}), have received this order for ${esc(r.caseType)} of Qtr No. ${esc(r.quarterNo)} for the period ${fmtDate(r.fromDate)} to ${fmtDate(r.toDate)}.<br><span style="display:inline-block;margin-top:12px">Signature: ______________________ &nbsp;&nbsp;&nbsp; Date: ______________</span></div>`).join('')}</div>`;
+}
 
 /** Prints an allotment or retention / extension order in the standard letter format. */
 export async function printOrderLetter(kind: LetterKind, ids: number[], opts: LetterOptions) {
@@ -149,7 +155,7 @@ export async function printOrderLetter(kind: LetterKind, ids: number[], opts: Le
       </table>
       ${notes.length ? `<div class="notes"><b>Notes:-</b><ol>${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ol></div>` : ''}
       <div class="sigs">${cfg.signatureAlign === 'right' ? `${other || '<div></div>'}${main}` : `${main}${other || '<div></div>'}`}</div>
-      ${afterSignature(opts)}
+      ${afterSignature(opts)}${kind === 'retention' ? ackBlock(rows) : ''}
     </div>`,
   );
 }

@@ -14,7 +14,7 @@ import { DocumentsInput, ParaRepliesInput, type DocRow, type ParaReply } from '.
 export const AUDIT_STATUSES = ['Pending', 'Under Process', 'Replied', 'Closed'];
 
 /** "RTI · External · from PIO, CPIO …" */
-export const auditHeading = (r: Row) => `${r.refType ?? ''}${r.source ? ` · ${r.source}` : ''}${r.receivedFrom ? ` · from ${r.receivedFrom}` : ''}`;
+export const auditHeading = (r: Row) => `${r.refType ?? ''}${r.source ? ` · ${r.source}` : ''}${r.office ? ` · ${r.office}` : ''}${r.receivedFrom ? ` · from ${r.receivedFrom}` : ''}`;
 
 /** Days left to reply (negative = overdue), or null when not pending / no due date. */
 export function daysToReply(r: Row): number | null {
@@ -192,7 +192,7 @@ export function AuditReplyModal({ row, onClose, onDone }: { row: Row; onClose: (
     >
       <div className="mb-4 grid gap-x-6 gap-y-1 rounded-lg bg-slate-50 px-4 py-3 text-sm sm:grid-cols-2">
         <div className="sm:col-span-2 text-base font-semibold text-slate-900">{row.subject}</div>
-        <div>Type: <b>{row.refType}</b> · <b>{row.source}</b></div>
+        <div>Type: <b>{row.refType}</b> · <b>{row.source}</b>{row.office && <> · Office / Section: <b>{row.office}</b></>}</div>
         <div>Received from: <b>{row.receivedFrom}</b></div>
         <div>Ref: <b>{row.referenceNo || '—'}</b>{row.referenceDate ? ` dated ${fmtDate(row.referenceDate)}` : ''}</div>
         <div>Received on: <b>{fmtDate(row.receivedDate)}</b>{row.dueDate ? <> · Reply due by <b>{fmtDate(row.dueDate)}</b></> : ''}</div>
@@ -259,7 +259,7 @@ export async function printAuditList(rows: Row[], subtitle: string, options: Aud
   // "RTI – RTI No. 45/2026" reads twice: drop the type when the reference already starts with it.
   const ref = (r: Row) => (r.referenceNo ? (String(r.referenceNo).toLowerCase().startsWith(String(r.refType ?? '').toLowerCase()) ? v(r.referenceNo) : `${v(r.refType)} – ${v(r.referenceNo)}`) : v(r.refType));
   const raisedBy = (r: Row) =>
-    `<b>${ref(r)}</b>${r.referenceDate ? ` dt ${fmtDate(r.referenceDate)}` : ''}<br><span class="muted">${v(r.receivedFrom)} (${v(r.source)})${r.applicantName ? ` · ${v(r.applicantName)}` : ''} · Our ref ${v(r.auditNo)}</span>`;
+    `<b>${ref(r)}</b>${r.referenceDate ? ` dt ${fmtDate(r.referenceDate)}` : ''}<br><span class="muted">${v(r.receivedFrom)}${r.office ? `, ${v(r.office)}` : ''} (${v(r.source)})${r.applicantName ? ` · ${v(r.applicantName)}` : ''} · Our ref ${v(r.auditNo)}</span>`;
   const replyRef = (r: Row) => (r.replyDate ? `<br><span class="muted">Reply ${r.replyNo ? `${v(r.replyNo)} ` : ''}dt ${fmtDate(r.replyDate)}</span>` : '');
   let sl = 0;
   const encl: { d: DocRow; r: Row }[] = [];
@@ -305,7 +305,7 @@ export async function printAuditReply(r: Row, options: AuditPrintOptions = lastP
     <p style="display:flex;justify-content:space-between;margin:4px 0"><span>No. <b>${v(r.replyNo)}</b></span><span>Dated: <b>${r.replyDate ? fmtDate(r.replyDate) : '—'}</b></span></p>
     <h1>REPLY TO ${esc(String(r.refType ?? '').toUpperCase())} – ${v(r.referenceNo || r.auditNo)}</h1>
     <table>
-      <tr><td class="l">Our Reference</td><td>${v(r.auditNo)}</td><td class="l">Type</td><td>${v(r.refType)} (${v(r.source)})</td></tr>
+      <tr><td class="l">Our Reference</td><td>${v(r.auditNo)}</td><td class="l">Type</td><td>${v(r.refType)} (${v(r.source)})${r.office ? ` · ${v(r.office)}` : ''}</td></tr>
       <tr><td class="l">Received From</td><td>${v(r.receivedFrom)}</td><td class="l">Their Ref. No. &amp; Date</td><td>${v(r.referenceNo)}${r.referenceDate ? ` dated ${fmtDate(r.referenceDate)}` : ''}</td></tr>
       <tr><td class="l">Date of Receipt</td><td>${r.receivedDate ? fmtDate(r.receivedDate) : '—'}</td><td class="l">Reply Due By</td><td>${r.dueDate ? fmtDate(r.dueDate) : '—'}</td></tr>
       ${r.applicantName ? `<tr><td class="l">Applicant / Complainant</td><td colspan="3">${v(r.applicantName)}</td></tr>` : ''}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ListOrdered, Plus, Save, Trash2, Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, ListOrdered, Plus, Save, Trash2, Undo2 } from 'lucide-react';
 import { api, type Row } from '../lib/api';
 import { useAuth, useMasters, useToast } from '../lib/context';
 import { cleanRule, ruleKey, ruleLabel, ruleProblem, type PriorityRule } from '../lib/priority';
@@ -47,7 +47,7 @@ export const priorityText = (rules: PriorityRule[] | null) =>
 /** Small label over a field when a priority row wraps (narrow screens); the column header replaces it on wide ones. */
 function F({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <label className={cx('block min-w-0', className)}><span className="mb-0.5 block text-[11px] font-semibold text-slate-600 xl:hidden">{label}</span>{children}</label>
+    <label className={cx('block min-w-0', className)}><span className="mb-0.5 block text-[14px] font-semibold text-slate-600 xl:hidden">{label}</span>{children}</label>
   );
 }
 
@@ -59,6 +59,8 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
   const [draft, setDraft] = useState<PriorityRule[]>([]);
   const [offices, setOffices] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  // Collapsed by default so the list pages keep their space; the arrow opens the priority table.
+  const [open, setOpen] = useState(false);
   useEffect(() => setDraft(rules ?? []), [rules]);
   useEffect(() => {
     // Offices as entered on applications (Applicant Register / New Application), so the match is exact.
@@ -96,12 +98,20 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
 
   return (
     <div className={cx('rounded-xl border border-violet-200 bg-gradient-to-r from-violet-50 via-white to-amber-50 px-4 py-3', className)}>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-1.5 font-bold text-violet-800">
+      <div className={cx('flex flex-wrap items-center justify-between gap-2', open && 'mb-2')}>
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="flex items-center gap-1.5 rounded-md px-1 py-0.5 text-left font-bold text-violet-800 hover:bg-violet-100/60"
+        >
+          {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
           <ListOrdered className="size-4" /> Priority Order for Allotment
-          <span className="text-xs font-medium text-slate-500">(same on Seniority List and Quarter Allotment)</span>
-        </h3>
-        {canEdit && (
+          <span className="text-xs font-medium text-slate-500">
+            {open ? '(same on Seniority List and Quarter Allotment)' : rules ? `(${rules.length} set · click to view)` : '(click to view)'}
+          </span>
+        </button>
+        {open && canEdit && (
           <div className="flex gap-2">
             <Button size="sm" icon={Plus} onClick={() => setDraft((d) => [...d, cleanRule({})])} disabled={draft.length >= 20}>Add Priority</Button>
             {dirty && <Button size="sm" icon={Undo2} onClick={() => setDraft(rules ?? [])}>Undo</Button>}
@@ -110,6 +120,7 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
         )}
       </div>
 
+      {open && (<>
       {rules === null ? (
         <div className="h-9 animate-pulse rounded bg-slate-100" />
       ) : !draft.length ? (
@@ -156,6 +167,7 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
         Each applicant goes into the first priority they match on <b>office</b>, <b>type of application</b>, <b>ground</b> and <b>date of enrolment</b> (blank = any). Within each priority, seniority is by <b>date of enrolment in service</b> (earliest first), then date of application.
         {dirty && <b className="text-amber-700"> Unsaved changes — click Save Priority to apply.</b>}
       </p>
+      </>)}
     </div>
   );
 }

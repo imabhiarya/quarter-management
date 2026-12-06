@@ -28,13 +28,14 @@ const ALLOTTABLE = ['Eligible', 'Recommended'];
 
 const COLUMNS: PlainColumn[] = [
   { label: 'Seniority No.', value: (r) => String(r.seniorityNo) },
+  { label: 'Application No.', value: (r) => r.applicationNo ?? '' },
+  { label: 'Service No.', value: (r) => r.serviceNo ?? '' },
+  { label: 'Name', value: (r) => r.name ?? '' },
+  { label: 'Rank', value: (r) => r.rank ?? '' },
+  { label: 'Trade', value: (r) => r.trade || '—' },
   { label: 'Priority', value: (r) => r.priorityLabel ?? '' },
   { label: 'Accn Type', value: (r) => r.categoryRequested ?? '' },
-  { label: 'Application No.', value: (r) => r.applicationNo ?? '' },
   { label: 'Application Date', value: (r) => fmtDate(r.applicationDate) },
-  { label: 'Service No.', value: (r) => r.serviceNo ?? '' },
-  { label: 'Rank', value: (r) => r.rank ?? '' },
-  { label: 'Name', value: (r) => r.name ?? '' },
   { label: 'Office Name', value: (r) => r.officeName ?? '' },
   { label: 'Pay Level / Grade Pay / Basic Pay', value: payText },
   { label: 'Accn Pool', value: (r) => r.accnPool ?? '' },
@@ -143,22 +144,23 @@ export default function Seniority() {
       )}
 
       {groups.map(([cat, list]) => (
-        <Card key={cat} className="overflow-hidden">
+        <Card key={cat} className="">
           <div className="flex items-center justify-between bg-gradient-to-r from-brand-700 to-brand-600 px-4 py-2 text-white">
             <h2 className="text-lg font-semibold">{cat}</h2>
             <span className="rounded-full bg-white/20 px-3 py-0.5 text-sm font-semibold">{list.length} applicant(s)</span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="w-full overflow-x-auto">
             <table className="data-table">
               <thead>
                 <tr>
                   <th className="w-20 text-center">Seniority No.</th>
-                  {showPrio && <th>Priority</th>}
                   <th>Application No.</th>
+                  {showPrio && <th>Priority</th>}
                   <th>Application Date</th>
                   <th>Service No.</th>
                   <th>Rank</th>
                   <th>Name</th>
+                  <th>Trade</th>
                   <th>Office Name</th>
                   <th>Pay Level</th>
                   <th>Location</th>
@@ -174,12 +176,13 @@ export default function Seniority() {
                 {list.map((r) => (
                   <tr key={r.id}>
                     <td className="text-center text-lg font-bold text-brand-700">{r.seniorityNo}</td>
-                    {showPrio && <td><PriorityChip row={r} /></td>}
                     <td className="whitespace-nowrap"><ApplicationLink no={r.applicationNo} /></td>
+                    {showPrio && <td><PriorityChip row={r} /></td>}
                     <td className="whitespace-nowrap">{fmtDate(r.applicationDate)}</td>
                     <td>{r.serviceNo}</td>
                     <td>{r.rank || '—'}</td>
                     <td className="font-medium">{r.name}</td>
+                    <td>{r.trade || '—'}</td>
                     <td>{r.officeName || '—'}</td>
                     <td><PayInfo row={r} /></td>
                     <td>{r.locationRequested || '—'}</td>

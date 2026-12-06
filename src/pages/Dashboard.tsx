@@ -7,6 +7,7 @@ import { api, type Row } from '../lib/api';
 import { useToast } from '../lib/context';
 import { currentMonth, fmtDate, recentMonths } from '../lib/format';
 import { Badge, Card, PageHeader, StatCard } from '../components/ui';
+import { PersonSearch } from '../components/PersonSearch';
 import { ApplicationLink } from '../components/ApplicationViewer';
 import { PENDING_STAGE } from '../modules';
 
@@ -23,7 +24,7 @@ type Dash = {
 
 function Panel({ icon: Icon, title, action, children }: { icon: typeof House; title: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <Card className="overflow-hidden">
+    <Card className="min-w-0">
       <div className="flex items-center justify-between gap-2 border-b border-brand-100 bg-gradient-to-r from-brand-50 to-white px-5 py-3">
         <h2 className="flex items-center gap-2.5 text-lg font-bold text-brand-700"><Icon className="size-6" strokeWidth={1.8} />{title}</h2>
         {action}
@@ -68,7 +69,7 @@ export default function Dashboard() {
         title="Dashboard"
         subtitle="Overview of Government Married Accommodation (AWAS)"
         actions={
-          <label className="flex items-center gap-3 text-[15px] font-medium text-slate-700">
+          <label className="flex items-center gap-3 text-[19px] font-medium text-slate-700">
             Month
             <span className="relative">
               <CalendarDays className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-500" />
@@ -82,7 +83,9 @@ export default function Dashboard() {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+      <PersonSearch />
+
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-3">
         <StatCard tone="rose" icon={Building2} label="Total Quarters" value={d?.totalQuarters} loading={!d} to="/quarter-register" />
         <StatCard tone="green" icon={House} label="Vacant Quarters" value={d?.vacantQuarters} loading={!d} to="/quarter-register?status=Vacant" />
         <StatCard tone="blue" icon={Users} label="Pending Applications" value={d?.pendingApplications} loading={!d} to={`/applicant-register?stage=${encodeURIComponent(PENDING_STAGE)}`} />
@@ -92,7 +95,7 @@ export default function Dashboard() {
       {d && (d.takeover.overdue > 0 || d.takeover.awaiting > 0) && (
         <Link
           to="/quarter-occupation"
-          className={`flex flex-wrap items-center gap-3 rounded-xl border px-5 py-3 text-[15px] shadow-sm ${d.takeover.overdue ? 'border-red-300 bg-red-50 text-red-900' : 'border-sky-200 bg-sky-50 text-sky-900'}`}
+          className={`flex flex-wrap items-center gap-3 rounded-xl border px-5 py-3 text-[19px] shadow-sm ${d.takeover.overdue ? 'border-red-300 bg-red-50 text-red-900' : 'border-sky-200 bg-sky-50 text-sky-900'}`}
         >
           <DoorOpen className="size-6 shrink-0" />
           <span className="flex-1">
@@ -103,13 +106,13 @@ export default function Dashboard() {
         </Link>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[1.45fr_1fr]">
+      <div className="grid gap-3 xl:grid-cols-[1.45fr_1fr]">
         <Panel
           icon={FileText}
           title="Recent Applications"
           action={<Link to="/applicant-register" className="flex items-center gap-1 text-sm font-semibold text-brand-700 underline underline-offset-2">View All <ArrowRight className="size-4" /></Link>}
         >
-          <div className="overflow-x-auto">
+          <div className="min-w-0 overflow-x-auto">
             <table className="data-table compact">
               <thead>
                 <tr><th>S.No.</th><th>Application No.</th><th>Employee Name</th><th>Entitlement</th><th>App. Date</th><th>Status</th></tr>
@@ -136,7 +139,7 @@ export default function Dashboard() {
           title="Recent Proceedings"
           action={<Link to="/proceedings" className="flex items-center gap-1 text-sm font-semibold text-brand-700 underline underline-offset-2">View All <ArrowRight className="size-4" /></Link>}
         >
-          <div className="overflow-x-auto">
+          <div className="min-w-0 overflow-x-auto">
             <table className="data-table compact">
               <thead>
                 <tr><th>Proceedings No.</th><th>Date</th><th>Presiding Officer</th><th className="text-center">Allotments</th></tr>
@@ -159,7 +162,7 @@ export default function Dashboard() {
         <Panel icon={BarChart3} title={<>Allotment Status <span className="font-medium text-slate-700">(Selected Month)</span></>}>
           <ul className="divide-y divide-slate-100 px-5 py-2">
             {bars.map((b) => (
-              <li key={b.label} className="grid grid-cols-[1fr_2.5rem_minmax(100px,1.2fr)] items-center gap-3 py-3 text-[15px]">
+              <li key={b.label} className="grid grid-cols-[1fr_2.5rem_minmax(100px,1.2fr)] items-center gap-3 py-3 text-[19px]">
                 <span>{b.label}</span>
                 <span className="text-right font-bold tabular-nums">{String(b.value).padStart(2, '0')}</span>
                 <span className="h-3.5 overflow-hidden rounded-full bg-slate-100" role="img" aria-label={`${b.value}`}>
@@ -173,7 +176,7 @@ export default function Dashboard() {
         <Panel icon={Zap} title="Quick Actions">
           <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3">
             {QUICK.map(({ to, label, icon: Icon }) => (
-              <Link key={to} to={to} className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-gradient-to-b from-white to-brand-50/60 px-2 py-4 text-center text-[15px] font-semibold text-slate-800 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md">
+              <Link key={to} to={to} className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-gradient-to-b from-white to-brand-50/60 px-2 py-4 text-center text-[19px] font-semibold text-slate-800 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md">
                 <Icon className="size-9 text-brand-700" strokeWidth={1.5} />
                 {label}
               </Link>

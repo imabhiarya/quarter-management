@@ -60,23 +60,35 @@ export function TakeoverImportModal({ onClose, onDone }: { onClose: () => void; 
     }
   };
 
-  const usable = (lines ?? []).filter((l) => !l.problem && l.allotment && !skip.has(l.line));
+  const usable = (lines ?? []).filter((l) => !l.problem && !skip.has(l.line));
 
   const apply = async () => {
     setBusy(true);
     setError('');
     try {
-      const patch = usable.map((l) => ({
-        id: l.allotment!.id,
-        data:
-          l.result.status === 'Occupied'
-            ? { occupationStatus: 'Occupied', occupiedOn: l.result.date, occupationRemarks: `BSO report${fileName ? ` (${fileName})` : ''}: ${l.result.note}` }
-            : l.result.status === 'Deferment'
-              ? { occupationStatus: 'Deferment', deferredUpto: l.result.date, deferReason: `BSO report: ${l.result.note}` }
-              : { occupationStatus: 'Not Taken Over', notTakenOverOn: reportDate, occupationRemarks: `BSO report${fileName ? ` (${fileName})` : ''}: ${l.result.note}` },
-      }));
-      await api('/c/allotments/bulk', { method: 'POST', body: { patch } });
-      toast.success(`${patch.length} allotment(s) updated from the BSO report.`);
+      // Occupants first: a failed check here leaves the allotments untouched.
+      const occupants = usable
+        .filter((l) => l.occupant)
+        .map((l) => ({ quarterNo: l.occupant!.quarterNo, occupant: l.occupant!.name, occupantServiceNo: l.occupant!.serviceNo, occupiedOn: l.occupant!.date }));
+      if (occupants.length) await api('/bso-report/occupants', { method: 'POST', body: { items: occupants } });
+      const patch = usable
+        .filter((l) => l.allotment)
+        .map((l) => ({
+          id: l.allotment!.id,
+          data:
+            l.result.status === 'Occupied'
+              ? {
+                  occupationStatus: 'Occupied',
+                  occupiedOn: l.result.date,
+                  occupationRemarks: `BSO report${fileName ? ` (${fileName})` : ''}: ${l.result.note}`,
+                  ...(l.occupant ? { occupantName: l.occupant.name, occupantServiceNo: l.occupant.serviceNo } : {}),
+                }
+              : l.result.status === 'Deferment'
+                ? { occupationStatus: 'Deferment', deferredUpto: l.result.date, deferReason: `BSO report: ${l.result.note}` }
+                : { occupationStatus: 'Not Taken Over', notTakenOverOn: reportDate, occupationRemarks: `BSO report${fileName ? ` (${fileName})` : ''}: ${l.result.note}` },
+        }));
+      if (patch.length) await api('/c/allotments/bulk', { method: 'POST', body: { patch } });
+      toast.success(`${patch.length} allotment(s) and ${occupants.length} quarter occupant(s) updated from the BSO report.`);
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -113,6 +125,7 @@ export function TakeoverImportModal({ onClose, onDone }: { onClose: () => void; 
           <p className="text-sm text-slate-700">
             Excel (.xlsx) or CSV with <b>MES / Service No.</b> (or Order No.), <b>Qtr No</b> and <b>Remarks</b> such as "Occupied on 11 Aug 2026", "Not Taken Over" or "Deferred till 15 Dec 2026".
           </p>
+          <p className="mt-2 text-sm text-slate-700">Optional: <b>Occupant Name</b> and <b>Occupant MES No.</b> record who occupies the quarter. The Quarter Register, Vacation Report and Quarter Occupation report then show that occupant.</p>
           <label className="mt-3 flex cursor-pointer items-center gap-3 rounded-lg border-2 border-dashed border-brand-200 bg-brand-50/50 px-4 py-3 hover:border-brand-400">
             <FileSpreadsheet className="size-7 shrink-0 text-green-700" strokeWidth={1.5} />
             <span className="text-sm font-semibold text-slate-800">{fileName || 'Choose the BSO report (.xlsx / .csv)'}</span>
@@ -155,7 +168,7 @@ export function TakeoverImportModal({ onClose, onDone }: { onClose: () => void; 
       </div>
 
       {lines && lines.length > 0 && (
-        <div className="mt-4 overflow-hidden rounded-lg border border-slate-200">
+        <div className="mt-4 rounded-lg border border-slate-200">
           <div className="flex flex-wrap items-center justify-between gap-2 bg-brand-50 px-3 py-2 text-sm">
             <span className="font-bold text-brand-800">
               {usable.length} of {lines.length} row(s) will be applied
@@ -165,7 +178,7 @@ export function TakeoverImportModal({ onClose, onDone }: { onClose: () => void; 
           <div className="max-h-80 overflow-auto">
             <table className="data-table compact text-sm">
               <thead>
-                <tr><th className="w-10">Apply</th><th>Row</th><th>Service No.</th><th>Qtr (report)</th><th>Matched Allotment</th><th>Remark (report)</th><th>Will record</th></tr>
+                <tr><th className="w-10">Apply</th><th>Row</th><th>Service No.</th><th>Qtr (report)</th><th>Matched Allotment</th><th>Remark (report)</th><th>Occupant (report)</th><th>Will record</th></tr>
               </thead>
               <tbody>
                 {lines.map((l) => (
@@ -184,6 +197,7 @@ export function TakeoverImportModal({ onClose, onDone }: { onClose: () => void; 
                     <td>{l.quarter || '—'}</td>
                     <td>{l.allotment ? <><b>{l.allotment.orderNo}</b> · {l.allotment.allotteeName} · <QuarterText no={l.allotment.quarterNo} /></> : <span className="text-slate-400">—</span>}</td>
                     <td className="max-w-56">{l.remarks || '—'}</td>
+                    <td className="max-w-56">{l.occupant ? <>{l.occupant.name}{l.occupant.serviceNo && <span className="text-slate-500"> · {l.occupant.serviceNo}</span>}</> : '—'}</td>
                     <td className={tone(l)}>
                       {l.problem ? (
                         <span className="flex items-start gap-1"><AlertTriangle className="mt-0.5 size-4 shrink-0" />{l.problem}</span>

@@ -14,6 +14,11 @@ import {
 } from './logic.ts';
 import { quarterStats, waitingStats, dashboardStats, notifications, seniorityList, waitingList, vacancyMatrix, quartersByLocation, applicationsByLocation } from './stats.ts';
 import { buildReport } from './reports.ts';
+import { approveMutualExchange } from './exchange.ts';
+import { applyBsoOccupants, quarterRecord, type OccupantItem } from './bso.ts';
+import { personProfile, searchPeople } from './person.ts';
+import { draftReply } from './replyDraft.ts';
+import { suggestAllotments, applyAllotments, changeAllotmentQuarter } from './autoAllot.ts';
 import { extractPolicy, assess, backfillPolicies, entitlementTable } from './scrutiny.ts';
 import { cleanRule, isCatchAll, ruleKey, ruleLabel, ruleProblem } from '../src/lib/priority.ts';
 import { buildZip, type ZipEntry } from './zip.ts';
@@ -102,7 +107,7 @@ app.get('/api/health', (c) => c.json({ ok: true }));
 /** Office name for the login page (shown before sign-in, so it holds nothing sensitive). */
 app.get('/api/public-info', (c) => {
   const cfg = getConfig();
-  return c.json({ organisation: cfg.organisation, office: cfg.office, address: cfg.address, theme: cfg.theme, themeMotion: cfg.themeMotion, setupRequired: setupRequired() });
+  return c.json({ organisation: cfg.organisation, office: cfg.office, address: cfg.address, appName: cfg.appName, appTagline: cfg.appTagline, appTitle: cfg.appTitle, theme: cfg.theme, themeMotion: cfg.themeMotion, setupRequired: setupRequired(), signupPasskeySet: !!(cfg as Record<string, unknown>).signupPasskeyHash });
 });
 
 /* ---------------------------- Auth ---------------------------- */
@@ -137,11 +142,24 @@ app.post('/api/setup/restore', async (c) => {
 
 /* ------------------- Sign up & forgot password (before sign-in) ------------------- */
 
+/** Wrong sign-up passkey attempts (timestamps), so the passkey cannot be guessed quickly. */
+const passkeyTries: number[] = [];
+
 app.post('/api/auth/signup', async (c) => {
   if (setupRequired()) fail(400, 'Create the Administrator account first.');
   const b = await c.req.json<Record<string, unknown>>();
   const role = String(b.role ?? '');
   if (!['Dealing Clerk', 'Committee Member'].includes(role)) fail(400, 'Select Dealing Clerk or Committee Member.');
+  // Only someone who has the sign-up passkey from the Administrator can create an account.
+  const stored = (getConfig() as Record<string, unknown>).signupPasskeyHash as string | undefined;
+  if (!stored) fail(403, 'Sign-up is closed. The Administrator must first set a Sign-up Passkey in Settings.');
+  const now = Date.now();
+  const recent = passkeyTries.filter((t) => now - t < 15 * 60_000);
+  if (recent.length >= 5) fail(400, 'Too many wrong passkeys. Try again after 15 minutes.');
+  if (!verifyPassword(String(b.passkey ?? ''), stored)) {
+    passkeyTries.splice(0, passkeyTries.length, ...recent, now);
+    fail(403, 'The sign-up passkey is incorrect. Ask the Administrator for it.');
+  }
   const f = accountFields(b);
   insert('users', { ...f, role, status: 'Pending', lastLogin: '', requestedOn: new Date().toISOString() });
   return c.json({ ok: true }, 201);
@@ -193,6 +211,20 @@ const adminOnly = async (c: { get: (k: 'user') => Rec }, next: () => Promise<voi
   if (c.get('user').role !== 'Administrator') fail(403, 'Only administrators can do this.');
   await next();
 };
+
+/** Sets or changes the sign-up passkey (Administrator only). The passkey itself is stored only as a salted hash. */
+app.put('/api/auth/signup-passkey', adminOnly, async (c) => {
+  const { passkey } = await c.req.json<{ passkey?: string }>();
+  const p = String(passkey ?? '');
+  if (p.length < 6) fail(400, 'The sign-up passkey must be at least 6 characters.');
+  const hash = hashPassword(p);
+  const cur = all('config')[0];
+  if (cur) update('config', cur.id, { signupPasskeyHash: hash });
+  else insert('config', { ...DEFAULT_CONFIG, signupPasskeyHash: hash });
+  passkeyTries.length = 0;
+  return c.json({ ok: true });
+});
+
 
 app.get('/api/auth/me', (c) => c.json(publicUser(c.get('user'))));
 
@@ -381,6 +413,27 @@ app.post('/api/notify/email', async (c) => {
 
 /* ---------------------- Masters & configuration ---------------------- */
 
+/** Office / section lists for the Audit, RTI & Grievances register. Any signed-in user can add or remove a name here
+ *  (the records keep the name they were saved with). */
+const OFFICE_LISTS = ['auditInternalOffices', 'auditExternalOffices'];
+app.post('/api/masters/:key/office', async (c) => {
+  const key = c.req.param('key');
+  if (!OFFICE_LISTS.includes(key)) fail(404, 'Not an office list.');
+  const { action, value } = await c.req.json<{ action?: string; value?: unknown }>();
+  const name = String(value ?? '').trim();
+  if (!name) fail(400, 'Enter the office or section name.');
+  if (action !== 'add' && action !== 'remove') fail(400, 'Choose add or remove.');
+  const m = findOne('masters', (x) => x.key === key);
+  const list: string[] = Array.isArray(m?.values) ? (m!.values as string[]) : (MASTERS[key] ?? []);
+  const next =
+    action === 'add'
+      ? list.some((x) => x.toLowerCase() === name.toLowerCase()) ? list : [...list, name]
+      : list.filter((x) => x !== name);
+  if (m) update('masters', m.id, { values: next });
+  else insert('masters', { key, values: next });
+  return c.json({ key, values: next });
+});
+
 app.get('/api/masters', (c) => c.json(Object.fromEntries(all('masters').map((m) => [m.key, m.values]))));
 
 app.put('/api/masters/:key', adminOnly, async (c) => {
@@ -395,7 +448,10 @@ app.put('/api/masters/:key', adminOnly, async (c) => {
   return c.json({ key, values: list });
 });
 
-app.get('/api/config', (c) => c.json(getConfig()));
+app.get('/api/config', (c) => {
+  const { signupPasskeyHash: _hidden, ...cfg } = getConfig() as Record<string, unknown>;
+  return c.json(cfg);
+});
 
 app.put('/api/config', adminOnly, async (c) => {
   const b = await c.req.json<Record<string, unknown>>();
@@ -416,6 +472,7 @@ app.put('/api/config', adminOnly, async (c) => {
   }
   if ('theme' in next && !['classic', 'aurora', 'tiranga', 'bento', 'midnight'].includes(String(next.theme))) fail(400, 'Unknown theme.');
   if ('themeMotion' in next) next.themeMotion = next.themeMotion !== false;
+  if ('quarterStatusEditable' in next) next.quarterStatusEditable = next.quarterStatusEditable === 'yes' || next.quarterStatusEditable === true ? 'yes' : 'no';
   if ('applicationNoPrefix' in next) {
     const p = String(next.applicationNoPrefix ?? '').trim().toUpperCase().replace(/\/+$/, '');
     if (!/^[A-Z0-9][A-Z0-9/-]{0,29}$/.test(p)) fail(400, 'Application No. prefix: use letters, numbers, / or - only (e.g. CWE/SHG).');
@@ -515,7 +572,7 @@ app.post('/api/proceedings/past-board', async (c) => {
         orderNo, applicationNo: app!.applicationNo, quarterNo: qno, allotmentDate, fromDate: allotmentDate,
         toDate: addYears(allotmentDate, Number(cfg.allotmentTenureYears) || 3), status: 'Allotted',
         allotteeName: app!.name, serviceNo: app!.serviceNo, rank: app!.rank ?? '', payLevel: app!.payLevel ?? '',
-        allotmentType: app!.applicationType === 'Change of Accn' ? 'Change' : 'Fresh',
+        allotmentType: app!.applicationType && app!.applicationType !== 'Fresh' ? 'Change' : 'Fresh',
         category: q!.category, station: q!.station, subDivision: q!.subDivision,
         occupationStatus: occupiedOn ? 'Occupied' : 'Awaiting', occupiedOn,
         takeoverBy: addDays(allotmentDate, Number(cfg.takeoverDays) || 8),
@@ -551,6 +608,12 @@ app.get('/api/stats/quarters-by-location', (c) => c.json(quartersByLocation(c.re
 app.get('/api/stats/applications-by-location', (c) => c.json(applicationsByLocation(c.req.query())));
 app.get('/api/stats/waiting', (c) => c.json(waitingStats(c.req.query())));
 app.get('/api/seniority', (c) => c.json(seniorityList(c.req.query())));
+
+/** Pay matrix (Pay Level → Cell → Basic Pay) read from the newest authority document that has one. */
+app.get('/api/pay-matrix', (c) => {
+  const p = all('policies').filter((x) => Array.isArray(x.payMatrix) && x.payMatrix.length).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
+  return c.json({ source: p?.title ?? '', rows: p?.payMatrix ?? [] });
+});
 
 /** Current allotments with the allottee's office (from the application), for office-wise bulk orders. */
 app.get('/api/allotments/office-wise', (c) => {
@@ -723,6 +786,46 @@ app.get('/api/proceedings-list', (c) =>
   c.json(all('proceedings').filter((p) => p.proceedingsNo).sort((a, b) => String(b.proceedingsDate).localeCompare(String(a.proceedingsDate))).map((p) => p.proceedingsNo)),
 );
 
+/** Auto-allotment: suggested quarter for each accepted applicant, then apply the chosen ones as one batch. */
+app.get('/api/auto-allot/suggestions', (c) => c.json(suggestAllotments()));
+app.post('/api/auto-allot/apply', async (c) => {
+  const { items = [] } = await c.req.json<{ items?: { applicationNo: string; quarterNo: string; allotmentDate?: string; fromDate?: string; toDate?: string; remarks?: string }[] }>();
+  if (!Array.isArray(items) || !items.length) fail(400, 'No allotments to make.');
+  if (items.length > 500) fail(400, 'Too many allotments in one batch (max 500).');
+  return c.json(applyAllotments(items), 201);
+});
+/** Moves a current allotment to another vacant quarter (from the Quarter Allotment page). */
+app.post('/api/allotments/:id/change-quarter', async (c) => {
+  const { quarterNo, remarks } = await c.req.json<{ quarterNo?: string; remarks?: string }>();
+  return c.json(changeAllotmentQuarter(Number(c.req.param('id')), String(quarterNo ?? ''), String(remarks ?? '')));
+});
+
+/** Drafts a reply to one para / RTI query from the policy, allotment procedure and records (the officer checks it). */
+app.post('/api/audits/draft-reply', async (c) => {
+  const { observation } = await c.req.json<{ observation?: string }>();
+  try {
+    return c.json(draftReply(String(observation ?? '')));
+  } catch (e) {
+    fail(400, e instanceof Error ? e.message : 'Could not draft the reply.');
+  }
+});
+
+/** BSO take-over report: records who occupies each quarter (Quarter Register, Vacation Report and Occupation report read it). */
+app.post('/api/bso-report/occupants', async (c) => {
+  const { items = [] } = await c.req.json<{ items?: OccupantItem[] }>();
+  if (!Array.isArray(items) || !items.length) fail(400, 'No occupant rows to record.');
+  if (items.length > 2000) fail(400, 'Too many rows in one request (max 2000).');
+  const problems: string[] = [];
+  items.forEach((it, i) => {
+    const n = `Row ${i + 1}`;
+    if (!quarterRecord(it.quarterNo)) problems.push(`${n}: ${String(it.quarterNo || '(blank)')} is not in the Quarter Register.`);
+    if (!String(it.occupant ?? '').trim()) problems.push(`${n}: occupant name is blank.`);
+    if (it.occupiedOn && !/^d{4}-d{2}-d{2}$/.test(it.occupiedOn)) problems.push(`${n}: occupied date is not valid.`);
+  });
+  if (problems.length) fail(400, problems.slice(0, 10).join(' ') + (problems.length > 10 ? ` (and ${problems.length - 10} more)` : ''));
+  return c.json({ updated: applyBsoOccupants(items) });
+});
+
 /** Everything about one quarter: the register entry, present occupant, and its allotment / vacation / retention history. */
 app.get('/api/quarter-details', (c) => {
   const no = String(c.req.query('quarterNo') ?? '');
@@ -857,8 +960,8 @@ app.get('/api/c/:col/:id', (c) => {
 async function withPolicyRules(body: Record<string, unknown>, prev?: Rec) {
   const doc = body.document as { fileId?: string } | null | undefined;
   if (!doc?.fileId) fail(400, 'Upload the policy document (PDF).');
-  if (prev && prev.document?.fileId === doc!.fileId && Array.isArray(prev.rules) && prev.rules.length && Array.isArray(prev.paras) && Array.isArray(prev.entitlementTable))
-    return { ...body, rules: prev.rules, paras: prev.paras, entitlementTable: prev.entitlementTable };
+  if (prev && prev.document?.fileId === doc!.fileId && Array.isArray(prev.rules) && prev.rules.length && Array.isArray(prev.paras) && Array.isArray(prev.entitlementTable) && Array.isArray(prev.payMatrix))
+    return { ...body, rules: prev.rules, paras: prev.paras, entitlementTable: prev.entitlementTable, payMatrix: prev.payMatrix };
   try {
     return { ...body, ...(await extractPolicy(doc!.fileId!)) };
   } catch (e) {
@@ -905,11 +1008,23 @@ app.delete('/api/c/:col/:id', (c) => {
 /** Bulk create (imports) and partial updates (re-ordering), all-or-nothing. */
 app.post('/api/c/:col/bulk', async (c) => {
   const col = collection(c.req.param('col'));
-  const { create = [], patch = [] } = await c.req.json<{ create?: Record<string, unknown>[]; patch?: { id: number; data: Record<string, unknown> }[] }>();
+  const { create = [], patch = [], skipDuplicates = false } = await c.req.json<{ create?: Record<string, unknown>[]; patch?: { id: number; data: Record<string, unknown> }[]; skipDuplicates?: boolean }>();
   if (create.length + patch.length > 2000) fail(400, 'Too many rows in one request (max 2000).');
   const result = tx(() => {
     let created = 0;
+    const skipped: { row: number; key: string; reason: string }[] = [];
+    // Quarters are identified by their number: with skipDuplicates, rows whose number already exists
+    // (or repeats earlier in this file) are skipped instead of rejecting the whole file.
+    const seen = new Set<string>(skipDuplicates && col === 'quarters' ? all('quarters').map((q) => String(q.quarterNo).toUpperCase()) : []);
     create.forEach((row, i) => {
+      if (skipDuplicates && col === 'quarters') {
+        const key = String(row.quarterNo ?? '').trim().toUpperCase();
+        if (key && seen.has(key)) {
+          skipped.push({ row: i + 1, key, reason: 'Duplicate quarter no.' });
+          return;
+        }
+        if (key) seen.add(key);
+      }
       try {
         const r = insert(col, prepareCreate(col, row));
         afterWrite(col, r, null);
@@ -924,9 +1039,23 @@ app.post('/api/c/:col/bulk', async (c) => {
       const r = update(col, prev.id, prepareUpdate(col, prev, p.data))!;
       afterWrite(col, r, prev);
     }
-    return { created, updated: patch.length };
+    return { created, updated: patch.length, skipped };
   });
   return c.json(result);
+});
+
+/** Dashboard search: applicants and quarters matching a name, service no., application no. or quarter no. */
+app.get('/api/search', (c) => c.json(searchPeople(c.req.query('q') ?? '')));
+
+/** One person's full record: applications, allotments, quarters and vacations (by service no. and/or quarter no.). */
+app.get('/api/person', (c) => c.json(personProfile(c.req.query('serviceNo') ?? '', c.req.query('quarterNo') ?? '')));
+
+/** Approve a mutual exchange: swaps the two quarters in the register and re-issues the allotments. */
+app.post('/api/applications/:id/mutual-exchange', async (c) => {
+  const app = get('applications', Number(c.req.param('id')));
+  if (!app) fail(404, 'Application not found.');
+  const b = await c.req.json<{ noteSheetRef?: string; approvedOn?: string }>().catch(() => ({} as { noteSheetRef?: string; approvedOn?: string }));
+  return c.json(approveMutualExchange(app!, b));
 });
 
 app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));
@@ -936,8 +1065,8 @@ app.all('/api/*', (c) => c.json({ error: 'Not found.' }, 404));
 const DIST = join(import.meta.dirname, '..', 'dist');
 if (existsSync(DIST)) {
   app.use('/*', serveStatic({ root: DIST }));
-  const indexHtml = readFileSync(join(DIST, 'index.html'), 'utf8');
-  app.get('*', (c) => c.html(indexHtml));
+  // Read on every request so a rebuilt dist is served without restarting the server.
+  app.get('*', (c) => c.html(readFileSync(join(DIST, 'index.html'), 'utf8')));
 }
 
 startAutomaticBackups();

@@ -31,6 +31,8 @@ export default function Reports() {
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState(false);
   const [version, setVersion] = useState(0);
+  /** Summary (counts) or detailed (name, occupied and vacation dates) view of the report on screen. */
+  const [view, setView] = useState<'summary' | 'detail'>('summary');
   const [importing, setImporting] = useState(false);
   const toast = useToast();
   const def = REPORTS.find((r) => r.key === active);
@@ -38,15 +40,26 @@ export default function Reports() {
   useEffect(() => {
     if (!active) return;
     setLoading(true);
-    api<ReportData>(`/reports/${active}`, { query: { month, year } })
+    api<ReportData>(`/reports/${active}`, { query: { month, year, view } })
       .then(setData)
       .catch(toast.error)
       .finally(() => setLoading(false));
-  }, [active, month, year, toast, version]);
+  }, [active, month, year, toast, version, view]);
 
   const rows = (data?.rows ?? []).map((r, i) => ({ ...r, id: (r.id as number) ?? i + 1 }));
   const fmt = (c: ReportData['columns'][number], r: Row) => (c.type === 'date' ? fmtDate(r[c.key]) : String(r[c.key] ?? '—'));
   const plain: PlainColumn[] = [{ label: 'S.No.', value: (_r, i) => String(i + 1) }, ...(data?.columns ?? []).map((c) => ({ label: c.label, value: (r: Row) => fmt(c, r) }))];
+
+  /** Prints the summary or the detailed list, whichever view is on screen. */
+  const printView = async (v: 'summary' | 'detail') => {
+    try {
+      const d = await api<ReportData>(`/reports/${active}`, { query: { month, year, view: v } });
+      const cols: PlainColumn[] = [{ label: 'S.No.', value: (_r, i) => String(i + 1) }, ...d.columns.map((c) => ({ label: c.label, value: (r: Row) => fmt(c, r) }))];
+      printTable(d.title, d.subtitle, cols, d.rows.map((r, i) => ({ ...r, id: (r.id as number) ?? i + 1 })));
+    } catch (e) {
+      toast.error(e);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -75,7 +88,7 @@ export default function Reports() {
             onClick={() => setActive(key)}
             aria-pressed={active === key}
             className={cx(
-              'flex flex-col items-center gap-3 rounded-xl border bg-gradient-to-b from-white to-brand-50/70 px-3 py-6 text-center text-[15px] font-semibold text-slate-800 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md',
+              'flex flex-col items-center gap-3 rounded-xl border bg-gradient-to-b from-white to-brand-50/70 px-3 py-6 text-center text-[19px] font-semibold text-slate-800 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md',
               active === key ? 'border-brand-600 ring-2 ring-brand-600/30' : 'border-brand-200',
             )}
           >
@@ -86,7 +99,7 @@ export default function Reports() {
       </div>
 
       {def && (
-        <Card className="overflow-hidden">
+        <Card>
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-200 bg-brand-50/60 px-5 py-3">
             <div>
               <h2 className="text-xl font-bold text-brand-700">{data?.title ?? def.label}</h2>
@@ -102,8 +115,16 @@ export default function Reports() {
               {def.key === 'occupation' && (
                 <Button variant="primary" icon={Upload} onClick={() => setImporting(true)}>Import BSO Report</Button>
               )}
+              <div className="flex overflow-hidden rounded-lg border border-brand-300" role="tablist" aria-label="View">
+                {(['summary', 'detail'] as const).map((v) => (
+                  <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={cx('px-3 py-2 text-sm font-semibold', view === v ? 'bg-brand-700 text-white' : 'bg-white text-slate-700 hover:bg-brand-50')}>
+                    {v === 'summary' ? 'Summary' : 'Detailed'}
+                  </button>
+                ))}
+              </div>
               <Button icon={FileSpreadsheet} disabled={!data} onClick={() => data && exportExcel(active!, plain, rows, data.title).catch(toast.error)}>Export Excel</Button>
-              <Button icon={Printer} disabled={!data} onClick={() => data && printTable(data.title, data.subtitle, plain, rows)}>Print</Button>
+              <Button icon={Printer} disabled={!data} onClick={() => printView('summary')}>Print Summary</Button>
+              <Button icon={Printer} disabled={!data} onClick={() => printView('detail')}>Print Detailed</Button>
               <Button icon={X} aria-label="Close report" onClick={() => (setActive(null), setData(null))} />
             </div>
           </div>

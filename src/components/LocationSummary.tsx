@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { MapPin, MapPinned, Save, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { ChevronDown, ChevronRight, MapPin, MapPinned, Save, X } from 'lucide-react';
 import { api, type Page, type Row } from '../lib/api';
 import { useAuth, useMasters, useToast } from '../lib/context';
 import { Button, Card, Label, Modal, Select, cx } from './ui';
@@ -9,8 +9,28 @@ type LocRow = { location: string; total: number; occupied: number; vacant: numbe
 type Summary = { categories: string[]; rows: LocRow[]; notSet: LocRow | null };
 
 /** Quarter Register: quarters location-wise. Click a location to filter the register by it. */
+/** Whether a summary panel is open. Hidden by default; the choice is remembered on this computer under `key`. */
+export function usePanelOpen(key: string): [boolean, Dispatch<SetStateAction<boolean>>] {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(key) === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, open ? '1' : '0');
+    } catch {
+      /* storage unavailable: the panel still works, it just forgets the choice */
+    }
+  }, [key, open]);
+  return [open, setOpen];
+}
+
 export function LocationSummary({ ctx }: { ctx: Ctx }) {
   const [s, setS] = useState<Summary | null>(null);
+  const [open, setOpen] = usePanelOpen('awas.locationSummary.open');
   const { canEdit } = useAuth();
   const { station = '', subDivision = '', category = '', accnPool = '' } = ctx.query;
   const active = ctx.filters.location ?? '';
@@ -22,28 +42,53 @@ export function LocationSummary({ ctx }: { ctx: Ctx }) {
 
   const rows = s ? [...s.rows, ...(s.notSet ? [s.notSet] : [])] : [];
   const pick = (loc: string) => ctx.setFilter('location', loc === active ? '' : loc);
+  // A number in the table: that location with that status (empty status = all quarters of the location).
+  const pickCell = (loc: string, status: string) => {
+    const same = loc === active && (ctx.filters.status ?? '') === status;
+    ctx.setFilter('location', same ? '' : loc);
+    ctx.setFilter('status', same ? '' : status);
+  };
+  const cell = (loc: string, n: number, status: string, shown: ReactNode) =>
+    loc && n ? (
+      <button type="button" onClick={() => pickCell(loc, status)} className="rounded-md px-1 hover:bg-teal-50 hover:underline" title={`Show ${loc}${status ? ` · ${status}` : ''} quarters`}>
+        {shown}
+      </button>
+    ) : (
+      shown
+    );
 
   return (
-    <Card className="overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100 bg-gradient-to-r from-teal-50 via-white to-sky-50 px-4 py-2.5">
-        <h2 className="flex items-center gap-2 font-bold text-teal-800">
-          <MapPin className="size-5" /> Location-wise Quarters
+    <Card>
+      <div className={cx('flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-teal-50 via-white to-sky-50 px-4 py-2.5', open && 'border-b border-teal-100')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            className="flex items-center gap-2 font-bold text-teal-800 hover:underline"
+            title={open ? 'Hide location-wise quarters' : 'Show location-wise quarters'}
+          >
+            {open ? <ChevronDown className="size-5" /> : <ChevronRight className="size-5" />}
+            <MapPin className="size-5" /> Location-wise Quarters
+          </button>
           {active && (
-            <button type="button" onClick={() => ctx.setFilter('location', '')} className="ml-1 flex items-center gap-1 rounded-full bg-teal-700 px-2.5 py-0.5 text-xs font-semibold text-white">
+            <button type="button" onClick={() => ctx.setFilter('location', '')} className="flex items-center gap-1 rounded-full bg-teal-700 px-2.5 py-0.5 text-xs font-semibold text-white">
               Showing: {active} <X className="size-3" />
             </button>
           )}
-        </h2>
+        </div>
         {canEdit && (
           <Button size="sm" icon={MapPinned} onClick={() => ctx.open((close) => <SetLocationModal onClose={close} onDone={() => (close(), ctx.reload())} />)}>
             Set Location for Quarters
           </Button>
         )}
       </div>
+      {open && (
+        <>
       {!s ? (
         <div className="m-4 h-14 animate-pulse rounded bg-slate-100" />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="w-full overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
@@ -70,12 +115,12 @@ export function LocationSummary({ ctx }: { ctx: Ctx }) {
                         <span className="font-semibold text-amber-700 italic">Location not set</span>
                       )}
                     </td>
-                    <td className="text-center font-bold">{r.total}</td>
-                    <td className="text-center text-green-700">{r.occupied}</td>
+                    <td className="text-center">{cell(r.location, r.total, '', <span className="font-bold">{r.total}</span>)}</td>
+                    <td className="text-center">{cell(r.location, r.occupied, 'Occupied', <span className="text-green-700">{r.occupied}</span>)}</td>
                     <td className="text-center">
-                      <span className={cx('rounded-md px-2 py-0.5 font-bold', r.vacant ? 'bg-emerald-100 text-emerald-800' : 'text-slate-400')}>{r.vacant}</span>
+                      {cell(r.location, r.vacant, 'Vacant', <span className={cx('rounded-md px-2 py-0.5 font-bold', r.vacant ? 'bg-emerald-100 text-emerald-800' : 'text-slate-400')}>{r.vacant}</span>)}
                     </td>
-                    <td className="text-center text-amber-700">{r.underRepair}</td>
+                    <td className="text-center">{cell(r.location, r.underRepair, 'Under Repair', <span className="text-amber-700">{r.underRepair}</span>)}</td>
                     <td className="text-sm">
                       {s.categories.filter((c) => r.vacantByType[c]).map((c) => `${c}: ${r.vacantByType[c]}`).join(' · ') || <span className="text-slate-400">—</span>}
                     </td>
@@ -90,6 +135,8 @@ export function LocationSummary({ ctx }: { ctx: Ctx }) {
         Click a location to show only its quarters below (click again to clear). Station, sub-division, category and pool filters also apply here.
         {s?.notSet && canEdit && <> <b>{s.notSet.total} quarter(s) have no location</b> — use <b>Set Location for Quarters</b> to fill them in quickly.</>}
       </p>
+        </>
+      )}
     </Card>
   );
 }
@@ -199,6 +246,7 @@ type AppSummary = { categories: string[]; rows: AppLocRow[]; notSet: AppLocRow |
 /** Applicant Register: applications by the location chosen in the application and the type of quarter requested. */
 export function ApplicationLocationSummary({ ctx }: { ctx: Ctx }) {
   const [s, setS] = useState<AppSummary | null>(null);
+  const [open, setOpen] = usePanelOpen('awas.applicationSummary.open');
   const { station = '', subDivision = '', status = '', in_status = '', q = '' } = ctx.query;
   const activeLoc = ctx.filters.locationRequested ?? '';
   const activeType = ctx.filters.categoryRequested ?? '';
@@ -209,34 +257,77 @@ export function ApplicationLocationSummary({ ctx }: { ctx: Ctx }) {
   }, [station, subDivision, status, in_status, q, ctx.version]);
 
   const rows = s ? [...s.rows, ...(s.notSet ? [s.notSet] : [])] : [];
-  const pick = (loc: string, type: string) => {
-    const same = loc === activeLoc && type === activeType;
+  // Every number and heading in the table is a filter: location, type, pending (not yet allotted) or allotted.
+  // Clicking the same choice again clears it.
+  const PENDING = 'Pending,Scrutiny,Eligible,Recommended';
+  const pick = (loc: string, type: string, mode: 'all' | 'pending' | 'allotted' = 'all') => {
+    const cur = ctx.filters;
+    const pendingOn = cur.stage === PENDING;
+    const allottedOn = cur.status === 'Allotted';
+    const same =
+      loc === activeLoc && type === activeType &&
+      (mode === 'pending' ? pendingOn : mode === 'allotted' ? allottedOn : !pendingOn && !allottedOn);
     ctx.setFilter('locationRequested', same ? '' : loc);
     ctx.setFilter('categoryRequested', same ? '' : type);
+    if (mode === 'pending') ctx.setFilter('stage', same ? '' : PENDING);
+    else if (pendingOn) ctx.setFilter('stage', '');
+    if (mode === 'allotted') ctx.setFilter('status', same ? '' : 'Allotted');
+    else if (allottedOn) ctx.setFilter('status', '');
+  };
+  const typeHeader = (c: string) => {
+    // A type heading shows that type for every location.
+    const on = !activeLoc && activeType === c;
+    ctx.setFilter('locationRequested', '');
+    ctx.setFilter('categoryRequested', on ? '' : c);
   };
 
   return (
-    <Card className="overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-violet-100 bg-gradient-to-r from-violet-50 via-white to-sky-50 px-4 py-2.5">
-        <h2 className="flex items-center gap-2 font-bold text-violet-800">
-          <MapPin className="size-5" /> Applications – Location &amp; Type wise
-          {s && <span className="text-sm font-medium text-slate-600">({s.total} application(s))</span>}
-        </h2>
-        {(activeLoc || activeType) && (
-          <button type="button" onClick={() => pick(activeLoc, activeType)} className="flex items-center gap-1 rounded-full bg-violet-700 px-2.5 py-0.5 text-xs font-semibold text-white">
-            Showing: {[activeLoc, activeType].filter(Boolean).join(' · ')} <X className="size-3" />
+    <Card>
+      <div className={cx('flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-violet-50 via-white to-sky-50 px-4 py-2.5', open && 'border-b border-violet-100')}>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            className="flex items-center gap-2 font-bold text-violet-800 hover:underline"
+            title={open ? 'Hide applications by location and type' : 'Show applications by location and type'}
+          >
+            {open ? <ChevronDown className="size-5" /> : <ChevronRight className="size-5" />}
+            <MapPin className="size-5" /> Applications – Location &amp; Type wise
+            {s && <span className="text-sm font-medium text-slate-600">({s.total} application(s))</span>}
+          </button>
+        </div>
+        {(activeLoc || activeType || ctx.filters.stage === PENDING || ctx.filters.status === 'Allotted') && (
+          <button
+            type="button"
+            onClick={() => {
+              // Clears what the summary set: location, type, pending and allotted.
+              ctx.setFilter('locationRequested', '');
+              ctx.setFilter('categoryRequested', '');
+              if (ctx.filters.stage === PENDING) ctx.setFilter('stage', '');
+              if (ctx.filters.status === 'Allotted') ctx.setFilter('status', '');
+            }}
+            className="flex items-center gap-1 rounded-full bg-violet-700 px-2.5 py-0.5 text-xs font-semibold text-white"
+          >
+            Showing: {[activeLoc, activeType, ctx.filters.stage === PENDING ? 'Pending' : '', ctx.filters.status === 'Allotted' ? 'Allotted' : ''].filter(Boolean).join(' · ')} <X className="size-3" />
           </button>
         )}
       </div>
+      {open && (
+        <>
       {!s ? (
         <div className="m-4 h-14 animate-pulse rounded bg-slate-100" />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="w-full overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
                 <th>Location (chosen by applicant)</th>
-                {s.categories.map((c) => <th key={c} className="text-center">{c}</th>)}
+                {s.categories.map((c) => (
+                  <th key={c} className="text-center">
+                    <button type="button" onClick={() => typeHeader(c)} title={`Show all ${c} applications`} className={cx('font-semibold hover:underline', !activeLoc && activeType === c && 'text-violet-800 underline')}>{c}</button>
+                  </th>
+                ))}
                 <th className="text-center">Total</th>
                 <th className="text-center">Pending</th>
                 <th className="text-center">Allotted</th>
@@ -267,7 +358,7 @@ export function ApplicationLocationSummary({ ctx }: { ctx: Ctx }) {
                             className={cx('inline-flex min-w-14 flex-col items-center rounded-lg px-2 py-0.5', on ? 'bg-violet-700 text-white' : 'bg-violet-50 text-violet-900 hover:bg-violet-100')}
                           >
                             <span className="font-bold">{cell.total}</span>
-                            <span className={cx('text-[11px]', on ? 'text-white/85' : 'text-slate-500')}>{cell.pending} pending</span>
+                            <span className={cx('text-[14px]', on ? 'text-white/85' : 'text-slate-500')}>{cell.pending} pending</span>
                           </button>
                         ) : (
                           <span className={cx(cell.total ? 'font-bold' : 'text-slate-400')}>{cell.total}</span>
@@ -275,9 +366,27 @@ export function ApplicationLocationSummary({ ctx }: { ctx: Ctx }) {
                       </td>
                     );
                   })}
-                  <td className="text-center font-bold">{r.total}</td>
-                  <td className="text-center text-sky-700">{r.pending}</td>
-                  <td className="text-center text-green-700">{r.allotted}</td>
+                  <td className="text-center">
+                    {r.location && r.total ? (
+                      <button type="button" onClick={() => pick(r.location, '')} className="font-bold text-violet-900 hover:underline">{r.total}</button>
+                    ) : (
+                      <span className="font-bold">{r.total}</span>
+                    )}
+                  </td>
+                  <td className="text-center">
+                    {r.location && r.pending ? (
+                      <button type="button" onClick={() => pick(r.location, '', 'pending')} className="font-semibold text-sky-700 hover:underline">{r.pending}</button>
+                    ) : (
+                      <span className="text-sky-700">{r.pending}</span>
+                    )}
+                  </td>
+                  <td className="text-center">
+                    {r.location && r.allotted ? (
+                      <button type="button" onClick={() => pick(r.location, '', 'allotted')} className="font-semibold text-green-700 hover:underline">{r.allotted}</button>
+                    ) : (
+                      <span className="text-green-700">{r.allotted}</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -288,6 +397,8 @@ export function ApplicationLocationSummary({ ctx }: { ctx: Ctx }) {
         Counts by the location the applicant chose and the type of quarter requested. Click a location, or a number, to show those applications below; click again to clear.
         “Pending” = not yet allotted (awaiting scrutiny or accepted).
       </p>
+        </>
+      )}
     </Card>
   );
 }

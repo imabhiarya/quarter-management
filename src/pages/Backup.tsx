@@ -312,7 +312,7 @@ export default function BackupPage() {
         </Card>
       </div>
 
-      <Card className="overflow-hidden">
+      <Card>
         <div className="flex items-center justify-between bg-brand-50 px-4 py-2 text-sm font-bold text-brand-800">
           <span>Backups on this Computer ({data?.backups.length ?? 0})</span>
         </div>
@@ -321,7 +321,7 @@ export default function BackupPage() {
         ) : !data.backups.length ? (
           <p className="px-4 py-8 text-center text-slate-500">No backups yet. Click <b>Backup on this Computer</b> to make the first one.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="w-full overflow-x-auto">
             <table className="data-table">
               <thead>
                 <tr>

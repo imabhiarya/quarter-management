@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Printer, Building2, User, History, MapPin } from 'lucide-react';
 import { api, type Row } from '../lib/api';
+import { groundsLabel } from '../lib/grounds';
 import { useToast } from '../lib/context';
 import { fmtDate } from '../lib/format';
 import { esc, printHtml } from '../lib/exporters';
@@ -29,7 +30,7 @@ function sections(d: Details) {
     ] as [string, unknown][],
     occupant: c
       ? ([
-          ['Name', `${c.rank && c.rank !== 'Civilian' ? `${c.rank} ` : ''}${c.allotteeName}`], ['Service No.', c.serviceNo], ['Trade', c.trade],
+          ['Service No.', c.serviceNo], ['Name', c.allotteeName], ['Rank', c.rank && c.rank !== 'Civilian' ? c.rank : ''], ['Trade', c.trade],
           ['Office', c.officeName], ['Mobile', c.mobile], ['Allotment Order', `${c.orderNo} dated ${fmtDate(c.allotmentDate)}`],
           ['Proceedings', c.proceedingsNo], ['Period', `${fmtDate(c.fromDate)} to ${fmtDate(c.toDate)}`], ['Take-over', takeoverText(c)],
           ['Vacation Due', fmtDate(q.vacationDue)], ['Action as per SRO 308', c.occAction],
@@ -37,7 +38,7 @@ function sections(d: Details) {
       : null,
     allotments: d.allotments.map((a) => [a.orderNo, fmtDate(a.allotmentDate), `${a.allotteeName} (${a.serviceNo})`, `${fmtDate(a.fromDate)} – ${fmtDate(a.toDate)}`, a.status === 'Allotted' ? takeoverText(a) : a.status]),
     vacations: d.vacations.map((x) => [fmtDate(x.vacationDate), `${v(x.prevOccupant)} (${v(x.serviceNo)})`, v(x.reason)]),
-    retentions: d.retentions.map((r) => [r.caseType, `${r.name} (${r.serviceNo})`, `${fmtDate(r.fromDate)} – ${fmtDate(r.toDate)}`, v(r.reason), r.status]),
+    retentions: d.retentions.map((r) => [r.caseType, `${r.name} (${r.serviceNo})`, `${fmtDate(r.fromDate)} – ${fmtDate(r.toDate)}`, v(groundsLabel(r)), r.status]),
   };
 }
 
@@ -76,7 +77,7 @@ function Pairs({ rows }: { rows: [string, unknown][] }) {
       {rows.map(([k, val]) => (
         <div key={k} className={k.startsWith('Action') || k === 'Remarks' ? 'sm:col-span-3' : undefined}>
           <dt className="text-xs font-semibold text-slate-500 uppercase">{k}</dt>
-          <dd className={`text-[15px] ${k.startsWith('Action') && val ? 'font-semibold text-red-700' : 'text-slate-900'}`}>{k === 'Status' ? <Badge status={String(val)} /> : v(val)}</dd>
+          <dd className={`text-[19px] ${k.startsWith('Action') && val ? 'font-semibold text-red-700' : 'text-slate-900'}`}>{k === 'Status' ? <Badge status={String(val)} /> : v(val)}</dd>
         </div>
       ))}
     </dl>
@@ -184,7 +185,7 @@ export function QuarterLink({ no, suffix, hideLocation }: { no?: string; suffix?
       </button>
       {suffix && <span className="text-slate-600"> {suffix}</span>}
       {!hideLocation && location && (
-        <span className="flex items-center gap-0.5 text-[11px] leading-tight font-medium text-teal-700" title="Location (Quarter Register)">
+        <span className="flex items-center gap-0.5 text-[14px] leading-tight font-medium text-teal-700" title="Location (Quarter Register)">
           <MapPin className="size-3 shrink-0" />
           {location}
         </span>
@@ -200,7 +201,7 @@ export function QuarterText({ no }: { no?: string }) {
   return (
     <>
       <b>{no}</b>
-      {location && <span className="ml-1 text-[11px] font-medium text-teal-700">({location})</span>}
+      {location && <span className="ml-1 text-[14px] font-medium text-teal-700">({location})</span>}
     </>
   );
 }
