@@ -1,5 +1,5 @@
-' AWAS launcher (installed app).
-'   AWAS.vbs          start the server in the background if needed, then open the app window
+' AWAS server helper (installed app). The AWAS window itself is AWAS.exe.
+'   AWAS.vbs          start the server in the background if needed, then open AWAS in Edge (fallback)
 '   AWAS.vbs /server  start the server only (used at Windows start-up)
 '   AWAS.vbs /stop    stop the server
 ' The server is the bundled node\node.exe; data is kept in %ProgramData%\AWAS\data.

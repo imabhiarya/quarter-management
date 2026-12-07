@@ -48,37 +48,42 @@ Source: "{#Stage}\README.md"; DestDir: "{app}"; DestName: "README.txt"; Flags: i
 Source: "AWAS.vbs"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\AWAS"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\AWAS.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\awas.ico"; Comment: "{#AppLong}"
+Name: "{group}\AWAS"; Filename: "{app}\AWAS.exe"; WorkingDir: "{app}"; Comment: "{#AppLong}"
 Name: "{group}\Stop AWAS Server"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\AWAS.vbs"" /stop"; WorkingDir: "{app}"; IconFilename: "{app}\awas.ico"
 Name: "{group}\AWAS Data Folder"; Filename: "{commonappdata}\AWAS\data"
 Name: "{group}\Uninstall AWAS"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\AWAS"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\AWAS.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\awas.ico"; Comment: "{#AppLong}"; Tasks: desktopicon
+Name: "{autodesktop}\AWAS"; Filename: "{app}\AWAS.exe"; WorkingDir: "{app}"; Comment: "{#AppLong}"; Tasks: desktopicon
 Name: "{commonstartup}\AWAS Server"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\AWAS.vbs"" /server"; WorkingDir: "{app}"; IconFilename: "{app}\awas.ico"; Tasks: autostart
 
 [Run]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AWAS"""; Flags: runhidden; Tasks: firewall
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""AWAS"" dir=in action=allow protocol=TCP localport=3001"; Flags: runhidden; Tasks: firewall
-Filename: "{sys}\wscript.exe"; Parameters: """{app}\AWAS.vbs"""; WorkingDir: "{app}"; Description: "Open AWAS now"; Flags: postinstall nowait skipifsilent runasoriginaluser
+Filename: "{app}\AWAS.exe"; WorkingDir: "{app}"; Description: "Open AWAS now"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM AWAS.exe"; Flags: runhidden waituntilterminated; RunOnceId: "CloseAWAS"
 Filename: "{sys}\wscript.exe"; Parameters: """{app}\AWAS.vbs"" /stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopAWAS"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""AWAS"""; Flags: runhidden; RunOnceId: "DelFirewall"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\node_modules"
 Type: filesandordirs; Name: "{app}\dist"
+Type: filesandordirs; Name: "{app}\resources"
+Type: filesandordirs; Name: "{app}\locales"
 
 [Messages]
 FinishedLabel=AWAS is installed.%n%nThe first time it opens, choose "Create Administrator" (new office) or "Restore from Backup" (moving from another computer - all data and the same users come back).%n%nYour data is kept in C:\ProgramData\AWAS\data.
 
 [Code]
-// An update must stop the running AWAS server first, or its files cannot be replaced.
+// An update must close the AWAS window and stop the running AWAS server first, or their files cannot be replaced.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
   Vbs: String;
 begin
   Result := '';
+  if FileExists(ExpandConstant('{autopf}\AWAS\AWAS.exe')) then
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM AWAS.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Vbs := ExpandConstant('{autopf}\AWAS\AWAS.vbs');
   if FileExists(Vbs) then
     Exec(ExpandConstant('{sys}\wscript.exe'), '"' + Vbs + '" /stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
