@@ -11,9 +11,18 @@ type Appendix = {
   appendixC: Row[];
   config: { organisation: string; office: string; address: string; letterheadAlign?: string };
   categories: string[];
+  /** Appendix D: vacant quarters before the allotments of this board (location and type wise). */
+  appendixD: Row[];
+  /** Appendix E: the seniority list attached to these proceedings, in seniority order. */
+  appendixE: Row[];
+  seniorityOn?: string;
+  /** Preview of a proceeding not yet saved: nothing is recorded; the appendices show what would print. */
+  preview?: boolean;
+  /** Blank format: the headings and empty rows only, with no data, to fill in by hand. */
+  blank?: boolean;
 };
 
-export type ProceedingsParts = { proceedings: boolean; appendixA: boolean; appendixB: boolean; appendixC: boolean };
+export type ProceedingsParts = { proceedings: boolean; appendixA: boolean; appendixB: boolean; appendixC: boolean; appendixD: boolean; appendixE: boolean };
 
 /* Appendix pages are A4 landscape (named page), the proceedings themselves portrait. */
 const CSS = `
@@ -29,10 +38,28 @@ const CSS = `
   .appendix tr{break-inside:avoid}
   .muted{color:#666}
   .sigs{display:flex;justify-content:space-between;gap:24px;margin-top:40px;font-size:10.5px}
-  .sigs div{text-align:center;min-width:150px;border-top:1px solid #333;padding-top:2px}`;
+  .sigs div{text-align:center;min-width:150px;border-top:1px solid #333;padding-top:2px}
+  .letter{font-family:"Times New Roman",Times,serif;font-size:12.5px;line-height:1.45;color:#000}
+  .letter .head{display:grid;grid-template-columns:1fr auto 1fr;align-items:baseline;margin-bottom:10px}
+  .letter .restricted{text-align:center;font-weight:bold;text-decoration:underline}
+  .letter .lieu{text-align:right}
+  .letter .plain{width:100%;border-collapse:collapse}
+  .letter .plain td{padding:4px;vertical-align:top;border:none}
+  .letter .plain td.k{width:34%}
+  .letter .plain td.c{width:16px;text-align:center}
+  .letter .mem{margin:0 0 8px}
+  .letter .body{margin-top:10px}
+  .letter .sect{font-weight:bold;text-align:center;text-decoration:underline;margin:14px 0 8px}
+  .letter .para{margin:6px 0;text-align:justify}
+  .letter .num{margin:6px 0;text-align:justify;padding-left:24px;text-indent:-24px}
+  .letter .sub2{margin:4px 0 4px 56px;text-indent:-40px;text-align:justify}
+  .letter .rf{margin-top:28px;text-align:center;font-weight:bold;text-decoration:underline;font-size:11px}
+  .fill{border-bottom:1px dotted #777;min-height:16px}`;
 
-const v = (x: unknown) => (x === undefined || x === null || x === '' ? '—' : esc(String(x)));
-const d = (x: unknown) => (x ? fmtDate(String(x)) : '—');
+/** A blank entry in the blank format: shows as an empty space, not as a dash. */
+const BLANK = ' ';
+const v = (x: unknown) => (x === BLANK ? '&nbsp;' : x === undefined || x === null || x === '' ? '—' : esc(String(x)));
+const d = (x: unknown) => (x === BLANK ? '&nbsp;' : x ? fmtDate(String(x)) : '—');
 const rankName = (r: Row) => `${r.rank && r.rank !== 'Civilian' ? `${esc(r.rank)} ` : ''}${esc(r.name ?? r.allotteeName ?? '')}`;
 
 const join = (...xs: unknown[]) => xs.filter((x) => x !== undefined && x !== null && x !== '').map((x) => esc(String(x))).join(' · ');
@@ -121,49 +148,205 @@ function appendixC(data: Appendix): string {
   </section>`;
 }
 
+/** Appendix D: vacant quarters before this board's allotments, one table per location, with a count by type. */
+function appendixD(data: Appendix): string {
+  const groups = new Map<string, Row[]>();
+  for (const q of data.appendixD ?? []) groups.set(String(q.location || '—'), [...(groups.get(String(q.location || '—')) ?? []), q]);
+  const total = (data.appendixD ?? []).length;
+  const body = [...groups.entries()]
+    .sort(([x], [y]) => x.localeCompare(y, 'en-GB'))
+    .map(([location, list]) => {
+      const byType = new Map<string, number>();
+      for (const q of list) byType.set(String(q.category || '—'), (byType.get(String(q.category || '—')) ?? 0) + 1);
+      const summary = [...byType.entries()].map(([t, n]) => `${esc(t)}: ${n}`).join(' · ');
+      return `<h4>${esc(location)} — ${list.length} quarter(s) <span class="muted" style="font-weight:normal">(${summary})</span></h4>
+      <table><thead><tr><th>Sl.</th><th>Quarter No.</th><th>Type</th><th>Station / Sub-Division</th><th>Accn Pool</th><th>Position before this board</th></tr></thead><tbody>${list
+        .map((q, i) => `<tr><td>${i + 1}</td><td><b>${v(q.quarterNo)}</b></td><td>${v(q.category)}</td><td>${join(q.station, q.subDivision) || '—'}</td><td>${v(q.accnPool)}</td><td>${q.allottedInBoard ? `<b>Vacant – allotted in this board</b><br>${esc(String(q.allottedInBoard))}` : 'Vacant'}</td></tr>`)
+        .join('')}</tbody></table>`;
+    })
+    .join('');
+  return `<section class="appendix">
+    <h2>APPENDIX 'D' — VACANT QUARTERS BEFORE ALLOTMENT</h2>
+    <div class="sub">To proceedings No. ${v(data.proceeding.proceedingsNo)} dated ${d(data.proceeding.proceedingsDate)} · quarters vacant before the allotments made in these proceedings, location and type wise · total ${total}</div>
+    ${body || '<p style="text-align:center">No vacant quarters were recorded for these proceedings.</p>'}
+    ${signatures(data)}
+  </section>`;
+}
+
+/** Appendix E: the seniority list attached to these proceedings, as on the day it was taken, grouped by accn type and pool. */
+function appendixE(data: Appendix): string {
+  const list = data.appendixE ?? [];
+  const head = `<h2>APPENDIX 'E' — SENIORITY LIST (AS PER ALLOTMENT PRIORITY)</h2>
+    <div class="sub">To proceedings No. ${v(data.proceeding.proceedingsNo)} dated ${d(data.proceeding.proceedingsDate)} · seniority by accn type and pool, then allotment priority, date of enrolment and date of application${data.seniorityOn ? ` · taken on ${d(data.seniorityOn)}` : ''}</div>`;
+  if (!list.length) return `<section class="appendix">${head}<p style="text-align:center">No seniority list is attached to these proceedings.</p>${signatures(data)}</section>`;
+  const groups = new Map<string, Row[]>();
+  for (const a of list) {
+    const k = `${a.categoryRequested || '—'} · ${a.accnPool || 'No pool'}`;
+    groups.set(k, [...(groups.get(k) ?? []), a]);
+  }
+  const body = [...groups.entries()]
+    .map(
+      ([k, items]) => `<h4>${esc(k)} — ${items.length} applicant(s)</h4>
+      <table><thead><tr><th>Sr. No.</th><th>Rank, Name &amp; Service No.</th><th>Office Name</th><th>Date of Enrolment</th><th>Application</th><th>Allotment Priority</th><th>Pay Level</th><th>Location Applied For</th></tr></thead><tbody>${items
+        .map((a) => `<tr><td class="center"><b>${v(a.seniorityNo)}</b></td><td><b>${rankName(a)}</b><br>${join(a.serviceNo, a.trade)}</td><td>${v(a.officeName)}</td><td>${d(a.dateOfEnrolment)}</td><td>${v(a.applicationNo)}<br>${d(a.applicationDate)}</td><td>${v(a.priorityLabel)}</td><td>${v(a.payLevel)}</td><td>${v(a.locationRequested)}</td></tr>`)
+        .join('')}</tbody></table>`,
+    )
+    .join('');
+  return `<section class="appendix">${head}${body}${signatures(data)}</section>`;
+}
+
+const BLANK_SUB = 'To proceedings No. ______________________ dated ______________________';
+const APPLICANT_HEADINGS = ['Rank, Name &amp; Service No.', 'Office Name', 'Date of Enrolment', 'Pay', 'Accommodation Requested', 'Application'];
+
+/** Blank form: a table with these headings and empty rows to be filled in by hand. */
+function blankTable(headings: string[], rows: number, cls = ''): string {
+  const head = headings.map((h) => `<th>${h}</th>`).join('');
+  const body = Array.from({ length: rows }, () => `<tr style="height:26px">${headings.map(() => '<td>&nbsp;</td>').join('')}</tr>`).join('');
+  return `<table${cls ? ` class="${cls}"` : ''}><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+/** One appendix in the blank format: the same title, headings and columns as the filled one, with no data. */
+function blankAppendix(key: 'A' | 'B' | 'C' | 'D' | 'E', data: Appendix): string {
+  const section = (title: string, body: string) => `<section class="appendix"><h2>${title}</h2><div class="sub">${BLANK_SUB}</div>${body}${signatures(data)}</section>`;
+  if (key === 'A')
+    return section("APPENDIX 'A' — QUARTER ALLOTMENT", blankTable(['Sl.', ...APPLICANT_HEADINGS, 'Quarter Allotted', 'Remarks by the Board', 'Ex-SM / Previous Accn'], 8));
+  if (key === 'B')
+    return section(
+      "APPENDIX 'B' — WAITING LIST",
+      (data.categories.length ? data.categories : ['Accn type']).map((cat) => `<h4>${esc(cat)} — ______ applicant(s)</h4>${blankTable(['Sl.', ...APPLICANT_HEADINGS, 'Waiting', 'Ex-SM / Previous Accn'], 5)}`).join(''),
+    );
+  if (key === 'C')
+    return section("APPENDIX 'C' — APPLICATIONS REJECTED", blankTable(['Sl.', ...APPLICANT_HEADINGS, 'Reason for Rejection / Rule', 'Remarks by the Board'], 6));
+  if (key === 'D')
+    return section("APPENDIX 'D' — VACANT QUARTERS BEFORE ALLOTMENT", `<h4>Location: ______________________</h4>${blankTable(['Sl.', 'Quarter No.', 'Type', 'Station / Sub-Division', 'Accn Pool', 'Position before this board'], 8)}`);
+  return section(
+    "APPENDIX 'E' — SENIORITY LIST (AS PER ALLOTMENT PRIORITY)",
+    `<h4>Accn type: ______________ · Pool: ______________</h4>${blankTable(['Sr. No.', 'Rank, Name &amp; Service No.', 'Office Name', 'Date of Enrolment', 'Application', 'Allotment Priority', 'Pay Level', 'Location Applied For'], 8)}`,
+  );
+}
+
 function signatures(data: Appendix): string {
   const members: string[] = Array.isArray(data.proceeding.members) ? data.proceeding.members : [];
   return `<div class="sigs">${members.map((m) => `<div>${esc(m)}<br>(Member)</div>`).join('')}<div>${data.proceeding.presidingOfficer ? esc(data.proceeding.presidingOfficer) : '&nbsp;'}<br>(Presiding Officer)</div></div>`;
 }
 
+/** Main proceedings page, in the Board of Officers format: RESTRICTED, the particulars table, then the numbered text as typed. */
 function mainProceedings(data: Appendix, parts: ProceedingsParts): string {
   const p = data.proceeding;
-  const c = data.config;
-  const members: string[] = Array.isArray(p.members) ? p.members : [];
-  const allotments: Row[] = Array.isArray(p.allotments) ? p.allotments : [];
-  const rejected: Row[] = Array.isArray(p.rejections) ? p.rejections : [];
-  const refs = [parts.appendixA && "Appendix 'A' (Quarter Allotment)", parts.appendixB && "Appendix 'B' (Waiting List)", parts.appendixC && rejected.length > 0 && "Appendix 'C' (Applications Rejected)"].filter(Boolean).join(', ');
+  const blank = !!data.blank;
+  const banner = data.preview
+    ? '<p style="color:#b00000;font-weight:bold;border:1px dashed #b00000;padding:4px 8px">PREVIEW – not saved. The appendices show what will be printed if these proceedings are saved with these entries.</p>'
+    : '';
+  const members: string[] = Array.isArray(p.members) ? p.members.filter((m) => m === BLANK || String(m ?? '').trim() !== '') : [];
+  const rejected: Row[] = Array.isArray(p.rejections) ? p.rejections.filter(Boolean) : [];
+  const refs = [
+    parts.appendixA && "Appendix 'A' (Quarter Allotment)",
+    parts.appendixB && "Appendix 'B' (Waiting List)",
+    parts.appendixC && (rejected.length > 0 || blank) && "Appendix 'C' (Applications Rejected)",
+    parts.appendixD && "Appendix 'D' (Vacant Quarters before Allotment)",
+    parts.appendixE && "Appendix 'E' (Seniority List)",
+  ].filter(Boolean).join(', ');
+
+  // In the blank format every entry is a fill-in line; filled entries print as they are.
+  const f = (html: string) => (blank ? `<div class="fill">${html}</div>` : html);
+  const fillLines = (n: number) => Array.from({ length: n }, () => '<div class="fill" style="height:18px"></div>').join('');
+  const multi = (x: unknown) => (x === BLANK ? '&nbsp;' : x ? `<span style="white-space:pre-line">${esc(String(x))}</span>` : '—');
+  const row = (label: string, value: string) => `<tr><td class="k">${label}</td><td class="c">:</td><td>${value}</td></tr>`;
+  const sect = (title: string) => `<p class="sect">${title}</p>`;
+  const memberLines = members.length ? members.map((m, i) => `<div class="mem">${f(`${i + 1}. ${v(m)}`)}</div>`).join('') : f('—');
+  const numberOf = (x: unknown) => String(x ?? '').trim();
+
+  /** Each line of an entered text is a paragraph: "1." lines hang, "(2.1)" lines are indented, other lines are plain. */
+  const paras = (text: unknown, blankLines: number) => {
+    if (blank) return fillLines(blankLines);
+    const lines = numberOf(text).split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) return '<p class="muted">—</p>';
+    return lines
+      .map((l) => (/^\(\d+(\.\d+)?\)/.test(l) ? `<p class="sub2">${esc(l)}</p>` : /^\d+[.)]/.test(l) ? `<p class="num">${esc(l)}</p>` : `<p class="para">${esc(l)}</p>`))
+      .join('');
+  };
+
+  const remarksHtml = blank
+    ? `<p class="num"><b>Remarks by the Board:</b></p>${fillLines(2)}`
+    : p.remarks
+      ? `<p class="num"><b>Remarks by the Board:</b></p><p class="para" style="white-space:pre-line">${esc(String(p.remarks))}</p>`
+      : '';
+
   return `<div class="letter">
-    <div style="text-align:${c.letterheadAlign === 'centre' ? 'center' : 'left'}"><b style="font-size:16px">${esc(c.organisation)}</b><br>${esc(c.office)}<br>${esc(c.address)}</div><hr>
-    <p style="display:flex;justify-content:space-between"><span>No. <b>${v(p.proceedingsNo)}</b></span><span>Dated: <b>${d(p.proceedingsDate)}</b></span></p>
-    <h3 class="center" style="text-decoration:underline">PROCEEDINGS OF THE ACCOMMODATION ALLOTMENT COMMITTEE</h3>
-    <p><b>Authority:</b> ${v(p.authority)}</p>
-    <table>
-      <tr><th style="width:160px">Presiding Officer</th><td>${v(p.presidingOfficer)}</td></tr>
-      <tr><th>Members</th><td>${members.length ? members.map((m, i) => `${i + 1}. ${esc(m)}`).join('<br>') : '—'}</td></tr>
+    ${banner}
+    <div class="head"><span></span><span class="restricted">RESTRICTED</span><span class="lieu">${p.inLieuOf ? `In lieu of ${v(p.inLieuOf)}` : ''}</span></div>
+    <table class="plain">
+      ${row('Proceedings No. and date', blank ? f('&nbsp;') : f(`${v(p.proceedingsNo)}, dated ${d(p.proceedingsDate)}`))}
+      ${row('Proceedings of a', f(v(p.proceedingType)))}
+      ${row('Assembled at', f(v(p.assembledAt)))}
+      ${row('On the day of', f(v(p.onDay)))}
+      ${row('By the order of', f(multi(p.authority)))}
+      ${row('For the purpose of', f(multi(p.purpose)))}
+      ${row('Presiding Officer', f(v(p.presidingOfficer)))}
+      ${row('Members', memberLines)}
     </table>
-    <p>1. The committee considered the allotment of Government Married Accommodation and recommends the following allotment(s)${parts.appendixA ? ", details of which are at Appendix 'A'" : ''}:</p>
-    ${allotments.length ? `<table><tr><th style="width:36px">Sl.</th><th>Order No.</th><th>Quarter</th><th>Allottee</th><th>Service No.</th><th>Remarks by the Board</th></tr>${allotments
-      .map((a, i) => `<tr><td>${i + 1}</td><td>${v(a.orderNo)}</td><td>${v(a.quarterNo)} (${v(a.category)})</td><td>${rankName(a)}</td><td>${v(a.serviceNo)}</td><td>${a.boardRemarks ? esc(a.boardRemarks) : ''}${a.status && a.status !== 'Allotted' ? ` <b>(${esc(a.status)})</b>` : ''}</td></tr>`)
-      .join('')}</table>` : '<p>No allotments recorded.</p>'}
-    ${parts.appendixB ? `<p>2. ${data.appendixBSelected ? 'The waiting-list applicants considered by the committee are' : 'The waiting list of applicants accepted in scrutiny and awaiting allotment is'} at Appendix 'B'.</p>` : ''}
-    ${rejected.length ? `<p>${parts.appendixB ? 3 : 2}. The committee considered the following application(s), which stand rejected${parts.appendixC ? ", details of which are at Appendix 'C'" : ''}:</p>
-    <table><tr><th style="width:36px">Sl.</th><th>Application No.</th><th>Applicant</th><th>Service No.</th><th>Reason for Rejection</th><th>Remarks by the Board</th></tr>${rejected
-      .map((a, i) => `<tr><td>${i + 1}</td><td>${v(a.applicationNo)}</td><td>${rankName(a)}</td><td>${v(a.serviceNo)}</td><td>${v(a.rejectionReason)}</td><td>${a.boardRemarks ? esc(a.boardRemarks) : ''}</td></tr>`)
-      .join('')}</table>` : ''}
-    ${p.remarks ? `<p><b>Remarks by the Board</b></p><p style="white-space:pre-line">${esc(p.remarks)}</p>` : ''}
-    ${refs ? `<p class="muted" style="font-size:11px">Enclosures: ${refs}.</p>` : ''}
-    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:24px;margin-top:56px">
-      ${members.map((m) => `<div class="center" style="min-width:150px;border-top:1px solid #333;padding-top:2px">${esc(m)}<br>(Member)</div>`).join('')}
-      <div class="center" style="min-width:150px;border-top:1px solid #333;padding-top:2px">${v(p.presidingOfficer)}<br>(Presiding Officer)</div>
+    <div class="body">
+      ${paras(p.opening, 3)}
+      ${sect('FINDINGS OF THE BOARD')}
+      ${paras(p.findings, 4)}
+      ${sect('RECOMMENDATIONS OF THE QUARTERING COMMITTEE')}
+      ${paras(p.recommendations, 6)}
+      ${remarksHtml}
+      ${refs ? `<p class="muted" style="font-size:10.5px;margin-top:10px">Enclosures: ${refs}.</p>` : ''}
     </div>
+    ${signatures(data)}
+    <div class="rf">RESTRICTED</div>
   </div>`;
 }
 
 /** Fetches live data and prints the selected parts of a proceeding. */
 export async function printProceedingsDoc(id: number, parts: ProceedingsParts) {
-  const data = await api<Appendix>(`/proceedings/${id}/appendix`);
+  printAppendix(await api<Appendix>(`/proceedings/${id}/appendix`), parts);
+}
+
+/** Prints the selected parts as they would be if this draft were saved now (nothing is saved). */
+export async function printProceedingsPreview(draft: Partial<Row>, parts: ProceedingsParts) {
+  printAppendix(await api<Appendix>('/proceedings/appendix-preview', { method: 'POST', body: draft }), parts);
+}
+
+/** Blank format: the proceedings and the chosen appendices as empty forms, with no data, to fill in by hand. */
+export async function printProceedingsBlank(parts: ProceedingsParts) {
+  // Only the configuration (organisation, categories) is needed from the server; no records are read into the form.
+  const base = await api<Appendix>('/proceedings/appendix-preview', { method: 'POST', body: {} });
+  const blankProceeding: Row = {
+    id: 0,
+    proceedingsNo: BLANK,
+    proceedingsDate: BLANK,
+    inLieuOf: 'IAFD-931',
+    proceedingType: BLANK,
+    assembledAt: BLANK,
+    onDay: BLANK,
+    authority: BLANK,
+    purpose: BLANK,
+    presidingOfficer: BLANK,
+    members: [BLANK, BLANK, BLANK],
+    opening: BLANK,
+    findings: BLANK,
+    recommendations: BLANK,
+    allotments: [],
+    rejections: [],
+    waitingList: [],
+    remarks: '',
+  };
+  printAppendix({ ...base, blank: true, preview: false, proceeding: blankProceeding, appendixA: [], appendixB: [], appendixBSelected: false, appendixC: [], appendixD: [], appendixE: [], seniorityOn: '' }, parts);
+}
+
+function printAppendix(data: Appendix, parts: ProceedingsParts) {
   // Proceedings and each appendix are separate pages (PAGE_BREAK splits them in the preview and in print).
-  const html = [parts.proceedings && mainProceedings(data, parts), parts.appendixA && appendixA(data), parts.appendixB && appendixB(data), parts.appendixC && appendixC(data)].filter(Boolean).join(PAGE_BREAK);
-  printHtml(`Proceedings ${data.proceeding.proceedingsNo}`, `<style>${CSS}</style>${html}`);
+  const part = (key: 'A' | 'B' | 'C' | 'D' | 'E', filled: (x: Appendix) => string) => (data.blank ? blankAppendix(key, data) : filled(data));
+  const html = [
+    parts.proceedings && mainProceedings(data, parts),
+    parts.appendixA && part('A', appendixA),
+    parts.appendixB && part('B', appendixB),
+    parts.appendixC && part('C', appendixC),
+    parts.appendixD && part('D', appendixD),
+    parts.appendixE && part('E', appendixE),
+  ].filter(Boolean).join(PAGE_BREAK);
+  const title = data.blank ? 'Blank format – Proceedings' : data.preview ? 'Preview – Proceedings' : `Proceedings ${data.proceeding.proceedingsNo}`;
+  printHtml(title, `<style>${CSS}</style>${html}`);
 }

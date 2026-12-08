@@ -3,7 +3,7 @@ import { BulkInformModal, InformModal } from './components/Inform';
 import { AUDIT_STATUSES, AuditPrintModal, AuditReplyModal, daysToReply, printAuditList, printAuditReply } from './components/Audit';
 import {
   House, CalendarDays, Users, ListOrdered, KeyRound, ScrollText, FileText, RefreshCcw,
-  Ban, Printer, Download, Files, MessageSquareReply, Mail, DoorOpen, CalendarClock, AlertTriangle, Upload, ArrowUpDown, BadgeCheck, ClipboardCheck, CheckCircle2, XCircle, RotateCcw, Paperclip, History,
+  Ban, Printer, Download, Files, MessageSquareReply, Mail, DoorOpen, CalendarClock, AlertTriangle, Upload, ArrowUpDown, BadgeCheck, ClipboardCheck, CheckCircle2, XCircle, RotateCcw, Paperclip, History, Undo2,
 } from 'lucide-react';
 import { PastBoardModal } from './components/PastBoard';
 import { VacancyMatrix } from './components/VacancyMatrix';
@@ -25,7 +25,8 @@ import { ApplicationLink } from './components/ApplicationViewer';
 import { QuarterLink, QuarterText } from './components/QuarterViewer';
 import { getScrutinyMode } from './lib/scrutinyMode';
 import { groundsLabel } from './lib/grounds';
-import { StatusModal, ReorderModal, ScrutinyModal, ScrutinyModeBar, DocumentsModal, BulkOrderModal, PrintOrderModal, OccupationModal, PrintProceedingsModal, ReturnAllotmentModal } from './components/Workflow';
+import { StatusModal, ReorderModal, ScrutinyModal, ScrutinyModeBar, DocumentsModal, BulkOrderModal, PrintOrderModal, OccupationModal, PrintProceedingsModal, ReturnAllotmentModal, SendBackModal } from './components/Workflow';
+import { SEND_BACK_TO } from './lib/stages';
 
 const WAITING = 'Eligible,Recommended';
 export const APP_STATUSES = ['Pending', 'Scrutiny', 'Eligible', 'Recommended', 'Allotted', 'Rejected', 'Withdrawn'];
@@ -250,6 +251,16 @@ const updateStatus = (collection: string, options: string[]) => ({
     ctx.open((close) => <StatusModal title="Update Status" collection={collection} row={row!} options={options} onClose={close} onDone={() => (close(), ctx.reload())} />),
 });
 
+/** Send an application back to the previous page, from any stage (reason required; kept in its stage history). */
+const sendBack = {
+  label: 'Send to Previous Page',
+  icon: Undo2,
+  write: true,
+  show: (r: Row) => !!SEND_BACK_TO[r.status],
+  run: (ctx: Parameters<NonNullable<ModuleConfig['toolbar']>[number]['run']>[0], r: Row | null) =>
+    ctx.open((close) => <SendBackModal row={r!} onClose={close} onDone={() => (close(), ctx.reload())} />),
+};
+
 /** Every application not yet allotted (what the Dashboard counts as "Pending Applications"). */
 export const PENDING_STAGE = 'Pending,Scrutiny,Eligible,Recommended';
 
@@ -309,6 +320,7 @@ export const applicantRegister: ModuleConfig = {
     { label: 'Print Exchange Orders', icon: Printer, show: (r) => !!r.exchangeApproval, run: (ctx, r) => printExchangeOrder(r!).catch(ctx.toast.error) },
     { label: 'Documents', icon: Paperclip, run: (ctx, r) => ctx.open((close) => <DocumentsModal row={r!} onClose={close} />) },
     { label: 'Inform Applicant', icon: Mail, show: (r) => r.status !== 'Withdrawn', run: (ctx, r) => ctx.open((close) => <InformModal app={r!} onClose={close} />) },
+    sendBack,
   ],
   toolbar: [
     { label: 'Print Application', icon: Printer, needsRow: true, run: (ctx, r) => printApplication(r!, Array.isArray(r!.documents) ? r!.documents : [], r!.applicationNo, r!.applicationDate).catch(ctx.toast.error) },
@@ -519,6 +531,7 @@ export const applicationScrutiny: ModuleConfig = {
   fields: [],
   viewFields: [...applicationView, { name: 'scrutinyRemarks', label: 'Scrutiny Remarks', type: 'textarea' }],
   rowActions: [
+    sendBack,
     {
       label: 'Documents', icon: Paperclip, labelled: true,
       run: (ctx, r) => ctx.open((close) => <DocumentsModal row={r!} onClose={close} />),
@@ -603,7 +616,7 @@ export const waitingList: ModuleConfig = {
   ],
   fields: [],
   viewFields: applicationView,
-  rowActions: [{ label: 'Inform (SMS / WhatsApp / Email)', icon: Mail, labelled: true, run: (ctx, r) => ctx.open((close) => <InformModal app={r!} kind="waiting" onClose={close} />) }],
+  rowActions: [sendBack, { label: 'Inform (SMS / WhatsApp / Email)', icon: Mail, labelled: true, run: (ctx, r) => ctx.open((close) => <InformModal app={r!} kind="waiting" onClose={close} />) }],
   toolbar: [
     { label: 'Inform Waiting List (Bulk)', icon: Mail, write: true, run: (ctx) => ctx.open((close) => <BulkInformModal initialGroup="waiting" onClose={close} onDone={ctx.reload} />) },
     { label: 'Reorder', icon: ArrowUpDown, write: true, run: (ctx) => ctx.open((close) => <ReorderModal onClose={close} onDone={() => (close(), ctx.reload())} />) },
@@ -921,9 +934,17 @@ export const proceedings: ModuleConfig = {
   fields: [
     { name: 'proceedingsNo', label: 'Proceedings No.', placeholder: 'Auto-generated if blank' },
     { name: 'proceedingsDate', label: 'Proceedings Date', type: 'date', required: true },
-    { name: 'authority', label: 'Authority for Proceedings', required: true, span: 2, placeholder: 'e.g. Station HQ letter No. 1234/Q dated 01-Mar-2026' },
-    { name: 'presidingOfficer', label: 'Presiding Officer', required: true, span: 2, placeholder: 'Rank and name, e.g. Col A. Mehta' },
+    { name: 'inLieuOf', label: 'In lieu of (form no.)', placeholder: 'e.g. IAFD-931' },
+    { name: 'proceedingType', label: 'Proceedings of a', type: 'select', options: ['Board of Officers', 'Accommodation Allotment Committee', 'Quartering Committee'], hint: 'Printed on the first line of the proceedings.' },
+    { name: 'assembledAt', label: 'Assembled at', placeholder: 'e.g. HQ CWE Shillong' },
+    { name: 'onDay', label: 'On the day of', placeholder: 'e.g. Sep 2026 and subsequent days.' },
+    { name: 'authority', label: 'By the order of (convening order)', required: true, span: 2, placeholder: 'e.g. CWE Shillong Convening Order No 3015/3/A/14/E3 dt 25 Aug 2026' },
+    { name: 'purpose', label: 'For the purpose of', type: 'textarea', span: 2, placeholder: 'e.g. Screening of applications and fixing of inter-seniority of Govt Defence Civilian employee for allotment of appropriate type of Md Accn in accordance with SRO 308/78.' },
+    { name: 'presidingOfficer', label: 'Presiding Officer', required: true, span: 2, placeholder: 'Rank and name, e.g. Shri Ramnivas Yadav, AEE (QS&C), CWE Shillong' },
     { name: 'members', label: 'Members', type: 'list', span: 2, required: true, addLabel: 'Add Member', placeholder: 'Rank and name of member' },
+    { name: 'opening', label: 'Opening paragraph (printed as 1.)', type: 'textarea', span: 2, hint: 'Each line is printed as its own paragraph. Start a line with 1. or 2. to number it; (2.1) lines are indented under it.' },
+    { name: 'findings', label: 'Findings of the Board', type: 'textarea', span: 2, hint: 'Each line is printed as its own paragraph, as typed.' },
+    { name: 'recommendations', label: 'Recommendations of the Quartering Committee', type: 'textarea', span: 2, hint: 'Each line is printed as its own paragraph. (2.1), (2.2) … lines are indented. Allotments and rejections are listed in Appendices A and C.' },
     {
       name: 'allotments',
       label: "Allotted – Allotments Considered (Appendix 'A')",
@@ -933,7 +954,8 @@ export const proceedings: ModuleConfig = {
       lookup: {
         collection: 'allotments',
         // Only orders in force: a cancelled / returned order is not an allotment (its applicant is back on the waiting list).
-        query: { status: 'Allotted', sort: 'allotmentDate', dir: 'desc' },
+        // Seniority order of the allottees, so the allotments can be added in the order of seniority.
+        query: { status: 'Allotted', sort: 'seniorityKey', dir: 'asc' },
         value: 'orderNo',
         label: allotmentLabel,
         snapshot: (r) => ({ orderNo: r.orderNo, allotmentDate: r.allotmentDate, quarterNo: r.quarterNo, category: r.category, rank: r.rank, allotteeName: r.allotteeName, serviceNo: r.serviceNo }),
@@ -949,7 +971,8 @@ export const proceedings: ModuleConfig = {
       hint: "Leave empty to print the whole current waiting list in Appendix 'B'.",
       lookup: {
         collection: 'applications',
-        query: { in_status: 'Eligible,Recommended', priorityFirst: '1', sort: 'waitingOrder', dir: 'asc' },
+        // Seniority order, as on the Seniority List (accn type, pool, allotment priority, date of enrolment).
+        query: { in_status: 'Eligible,Recommended', sort: 'seniorityKey', dir: 'asc' },
         value: 'applicationNo',
         label: applicationPickLabel,
         snapshot: (r) => ({ applicationNo: r.applicationNo, rank: r.rank, name: r.name, serviceNo: r.serviceNo, categoryRequested: r.categoryRequested, officeName: r.officeName }),
@@ -965,7 +988,7 @@ export const proceedings: ModuleConfig = {
       placeholder: 'Search rejected applications by name, service no. or application no. and select',
       lookup: {
         collection: 'applications',
-        query: { status: 'Rejected', sort: 'scrutinyDate', dir: 'desc' },
+        query: { status: 'Rejected', sort: 'seniorityKey', dir: 'asc' },
         value: 'applicationNo',
         label: applicationPickLabel,
         snapshot: (r) => ({ applicationNo: r.applicationNo, rank: r.rank, name: r.name, serviceNo: r.serviceNo, categoryRequested: r.categoryRequested, officeName: r.officeName, rejectionReason: r.rejectionReason }),
@@ -973,20 +996,47 @@ export const proceedings: ModuleConfig = {
         selectAll: true,
       },
     },
+    {
+      name: 'includeSeniority',
+      label: "Seniority List – attach to these proceedings (Appendix 'E')",
+      type: 'select',
+      options: ['Yes', 'No'],
+      span: 2,
+      hint: "Yes: the seniority list as on the day of saving, by the allotment priority rules (Settings), is printed as Appendix 'E'. The vacant quarters before this board are recorded as Appendix 'D' when saved.",
+    },
     { name: 'document', label: 'Signed Board Proceedings (PDF / scan)', type: 'file', span: 2, hint: 'Upload the signed copy after the board, to keep it on record (up to 20 MB).' },
     { name: 'remarks', label: 'Remarks / Decisions', type: 'textarea', span: 2 },
   ],
-  defaults: () => ({ proceedingsDate: isoDate(), members: [''] }),
+  defaults: () => ({
+    proceedingsDate: isoDate(),
+    members: [''],
+    includeSeniority: 'Yes',
+    inLieuOf: 'IAFD-931',
+    proceedingType: 'Board of Officers',
+    purpose: 'Screening of applications and fixing of inter-seniority of Govt Defence Civilian employee for allotment of appropriate type of Md Accn in accordance with SRO 308/78.',
+    opening: '1. The board having assembled pursuant to order proceed to scrutinise the applications received from Defence Civilian employees for allotment of Md Accn located in CWE complex Happy Valley and Shillong cantt area in terms of SRO 308/78 and SN Cell.',
+    findings: '1. The Board of Officers checked the applications received by this HQ for allotment of Govt Md Accn on the basis of pay band and seniority roster in terms of SRO 308 amendment of Rule 1978, Allotment of Residence (Defence Pool Accommodation for Civilians in Defence Services).',
+    recommendations: [
+      "1. The Quartering Committee recommends allotment of vacant Md Accn to the MES defence civilian employees as per the vacant list of quarters at Appendix 'D', the allotments being at Appendix 'A'.",
+      "2. Recommendation of the board is placed opposite as per Appendix 'C' (rejected applications) and Appendix 'B' (waiting list).",
+      '(2.1) Applications have been scrutinised in accordance with Rule 5 of SRO 308.',
+      '(2.2) Request for change of Govt Md Accn, wherever applicable, has been considered in accordance with Rule 6 of SRO 308 before making fresh allotment against vacant accn.',
+      '(2.3) No out-of-turn allotment has been recommended. Any such case, if received, shall be considered only with the approval of competent authority under the relevant provision of SRO 308.',
+    ].join('\n'),
+  }),
   viewFooter: (ctx, r, close) => (
     <>
       <Button icon={Printer} onClick={() => (close(), ctx.open((c2) => <PrintProceedingsModal row={r} onClose={c2} />))}>Print with Appendices</Button>
       <Button icon={Files} onClick={() => (close(), ctx.open((c2) => <BulkOrderModal initialProceedings={r.proceedingsNo} onClose={c2} />))}>Print Allotment Order</Button>
     </>
   ),
+  // Add / Edit window: the appendices as they would print if saved now (nothing is saved).
+  formPreview: { label: 'Preview Appendices', render: (values, close) => <PrintProceedingsModal draft={values} onClose={close} /> },
   rowActions: [{ label: 'Print with Appendices', icon: Printer, tone: 'brand', run: (ctx, r) => ctx.open((close) => <PrintProceedingsModal row={r!} onClose={close} />) }],
   toolbar: [
     { label: 'Record Past Board', icon: History, write: true, run: (ctx) => ctx.open((close) => <PastBoardModal onClose={close} onDone={ctx.reload} />) },
-    { label: 'Print with Appendices', icon: Printer, needsRow: true, run: (ctx, r) => ctx.open((close) => <PrintProceedingsModal row={r!} onClose={close} />) },
+    // With no row selected this opens a preview of the appendices as they would print now, instead of asking for a selection.
+    { label: 'Print with Appendices', icon: Printer, run: (ctx, r) => ctx.open((close) => <PrintProceedingsModal row={r} onClose={close} />) },
   ],
   deleteLabel: (r) => r.proceedingsNo,
 };

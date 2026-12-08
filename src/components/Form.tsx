@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Save, Plus, X, Search, Upload, Eye, Download, FileText, Loader2, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Save, Plus, X, Search, Upload, Eye, Download, FileText, Loader2, Sparkles, Printer } from 'lucide-react';
 import { api, openUpload, downloadUpload, type Page, type Row } from '../lib/api';
-import { useMasters, useToast } from '../lib/context';
+import { useAuth, useMasters, useToast } from '../lib/context';
 import { fmtDate } from '../lib/format';
-import { Button, IconButton, Label, Modal, Select, cx, Badge } from './ui';
+import { Button, DateInput, IconButton, Label, Modal, Select, cx, Badge } from './ui';
 import { RuleChooser, paraRef, type PolicyPara } from './RuleChooser';
 import { OfficePicker, officeListFor } from './OfficePicker';
 
@@ -619,6 +619,8 @@ export function FieldInput({ field, value, onChange, invalid, disabled, values }
         );
       }
       return <textarea {...common} rows={field.rows ?? 3} value={v} onChange={(e) => onChange(e.target.value)} />;
+    case 'date':
+      return <DateInput id={field.name} value={v} disabled={disabled} invalid={invalid} onChange={(iso) => onChange(iso)} />;
     case 'number':
       return <input {...common} type="number" inputMode="decimal" value={v} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))} />;
     default:
@@ -633,8 +635,30 @@ export function FieldInput({ field, value, onChange, invalid, disabled, values }
   }
 }
 
+// A new record keeps what was typed until it is saved or Cancel is clicked. Closing the form (X, Escape, or a click
+// outside it) or moving to another page does not lose it.
+export const formDraftKey = (username: string | undefined, key: string) => `awas.formDraft.${username ?? 'anon'}.${key}`;
+export function readFormDraft(key: string): Values | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return d && typeof d === 'object' && !Array.isArray(d) ? (d as Values) : null;
+  } catch {
+    return null;
+  }
+}
+function writeFormDraft(key: string, v: Values) {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch { /* storage full or blocked: the form still works, just without a draft */ }
+}
+export function clearFormDraft(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch { /* ignore */ }
+}
+
 export function FormModal({
-  title, fields, initial, isEdit, onClose, onSubmit, intro,
+  title, fields, initial, isEdit, onClose, onSubmit, intro, draftKey, preview,
 }: {
   title: string;
   fields: FieldDef[];
@@ -643,8 +667,27 @@ export function FormModal({
   onClose: () => void;
   onSubmit: (v: Values) => Promise<void>;
   intro?: ReactNode;
+  /** Set for new records only: the unsaved entries are kept under this name. */
+  draftKey?: string;
+  /** Extra footer button that opens a view of the entries as they stand (nothing is saved). */
+  preview?: { label: string; render: (values: Values, close: () => void) => ReactNode };
 }) {
-  const [values, setValues] = useState<Values>(initial);
+  const [previewing, setPreviewing] = useState(false);
+  const { user } = useAuth();
+  const storeKey = draftKey && !isEdit ? formDraftKey(user?.username, draftKey) : null;
+  const [restored] = useState(() => !!storeKey && !!readFormDraft(storeKey));
+  const [values, setValues] = useState<Values>(() => ({ ...initial, ...(storeKey ? readFormDraft(storeKey) ?? {} : {}) }));
+  const typed = useRef(false);
+  // Written only after the user types, so an untouched form does not count as a draft.
+  useEffect(() => {
+    if (storeKey && typed.current) writeFormDraft(storeKey, values);
+  }, [values, storeKey]);
+  // Cancel, the X and a click outside keep the unsaved entries; only Save or Discard removes them.
+  const cancel = () => onClose();
+  const discard = () => {
+    if (storeKey) clearFormDraft(storeKey);
+    onClose();
+  };
   const [errors, setErrors] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -682,6 +725,7 @@ export function FormModal({
         cleaned[f.name] = docs.map((d) => ({ ...d, description: d.description.trim() || d.fileName || 'Document' }));
       }
       await onSubmit(cleaned);
+      if (storeKey) clearFormDraft(storeKey);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -690,13 +734,16 @@ export function FormModal({
   }
 
   return (
+    <>
     <Modal
       title={title}
       onClose={onClose}
       wide={visible.length > 8}
       footer={
         <>
-          <Button type="button" onClick={onClose}>Cancel</Button>
+          {preview && <Button type="button" icon={Printer} onClick={() => setPreviewing(true)}>{preview.label}</Button>}
+          <Button type="button" onClick={cancel}>Cancel</Button>
+          {storeKey && <Button type="button" variant="danger" onClick={discard}>Discard entries</Button>}
           <Button type="submit" form="crud-form" variant="primary" icon={Save} loading={busy}>
             {isEdit ? 'Save Changes' : 'Save'}
           </Button>
@@ -704,6 +751,11 @@ export function FormModal({
       }
     >
       {intro}
+      {restored && (
+        <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Your unsaved entries have been restored. They stay on this computer until you click <b>Save</b>. Use <b>Discard entries</b> to remove them.
+        </p>
+      )}
       <form id="crud-form" onSubmit={submit} noValidate className={cx('grid gap-x-4 gap-y-3', visible.length > 8 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
         {visible.map((f) => (
           <div key={f.name} className={cx(f.span === 2 && 'sm:col-span-full')}>
@@ -715,6 +767,7 @@ export function FormModal({
               invalid={errors[f.name]}
               disabled={isLocked(f)}
               onChange={(v, fill) => {
+                typed.current = true;
                 setValues((cur) => ({ ...cur, ...(fill ?? {}), [f.name]: v }));
                 setErrors((cur) => ({ ...cur, [f.name]: false }));
               }}
@@ -725,6 +778,8 @@ export function FormModal({
       </form>
       {error && <p role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
     </Modal>
+      {previewing && preview?.render(values, () => setPreviewing(false))}
+    </>
   );
 }
 

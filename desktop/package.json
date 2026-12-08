@@ -1,0 +1,8 @@
+{
+  "name": "awas-desktop",
+  "productName": "AWAS",
+  "version": "1.0.0",
+  "description": "AWAS - Govt Married Accommodation Management System",
+  "private": true,
+  "main": "main.cjs"
+}

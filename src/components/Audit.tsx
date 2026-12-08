@@ -8,7 +8,7 @@ import { signatureDataUrl, type Signatory } from '../lib/printAllotmentLetter';
 import { useToast } from '../lib/context';
 import { esc, printHtml } from '../lib/exporters';
 import { fmtDate, isoDate } from '../lib/format';
-import { Button, Label, Modal, Select } from './ui';
+import { DateInput, Button, Label, Modal, Select } from './ui';
 import { DocumentsInput, ParaRepliesInput, type DocRow, type ParaReply } from './Form';
 
 export const AUDIT_STATUSES = ['Pending', 'Under Process', 'Replied', 'Closed'];
@@ -211,7 +211,7 @@ export function AuditReplyModal({ row, onClose, onDone }: { row: Row; onClose: (
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-4">
         <div><Label htmlFor="aud-rno">Reply Letter No.</Label><input id="aud-rno" className="input" value={replyNo} onChange={(e) => setReplyNo(e.target.value)} /></div>
-        <div><Label htmlFor="aud-rdate" required>Reply Date</Label><input id="aud-rdate" type="date" className="input" value={replyDate} onChange={(e) => setReplyDate(e.target.value)} /></div>
+        <div><Label htmlFor="aud-rdate" required>Reply Date</Label><DateInput id="aud-rdate" value={replyDate} onChange={(v) => setReplyDate(v)} /></div>
         <div><Label htmlFor="aud-rby">Replied By</Label><input id="aud-rby" className="input" placeholder="Name & designation" value={repliedBy} onChange={(e) => setRepliedBy(e.target.value)} /></div>
         <div><Label htmlFor="aud-status">Status</Label><Select id="aud-status" value={status} onChange={setStatus} options={AUDIT_STATUSES} /></div>
       </div>

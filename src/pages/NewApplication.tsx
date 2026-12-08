@@ -9,7 +9,7 @@ import { useAuth, useMasters, useToast } from '../lib/context';
 import { fmtDate, gradePayFor, isoDate } from '../lib/format';
 import { entitlementOf, RULE4_DEFAULT, type EntRow } from '../lib/entitlement';
 import { printApplication } from '../lib/printApplication';
-import { Button, IconButton, Label, Select, cx } from '../components/ui';
+import { Button, DateInput, IconButton, Label, Select, cx } from '../components/ui';
 import { InformModal } from '../components/Inform';
 
 type Doc = { description: string; mandatory: 'Yes' | 'No'; custom?: boolean; fileId?: string; fileName?: string };
@@ -199,7 +199,7 @@ export default function NewApplication() {
   const text = (k: string, placeholder: string, extra: Partial<React.InputHTMLAttributes<HTMLInputElement>> = {}) => (
     <input id={k} className={cx('input', inv(k) && 'invalid')} placeholder={placeholder} value={values[k] ?? ''} onChange={(e) => set(k, e.target.value)} {...extra} />
   );
-  const date = (k: string, disabled = false) => <input id={k} type="date" disabled={disabled} className={cx('input', inv(k) && 'invalid')} value={values[k] ?? ''} onChange={(e) => set(k, e.target.value)} />;
+  const date = (k: string, disabled = false) => <DateInput id={k} disabled={disabled} invalid={inv(k)} value={values[k] ?? ''} onChange={(v) => set(k, v)} />;
   const sel = (k: string, label: string, opts: string[], disabled = false) => (
     <Select id={k} value={values[k] ?? ''} onChange={(v) => set(k, v)} options={opts} placeholder={`Select ${label}`} invalid={inv(k)} disabled={disabled} />
   );

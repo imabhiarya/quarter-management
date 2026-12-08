@@ -1,6 +1,6 @@
 // Builds release/AWAS-Setup-<version>.exe with Inno Setup: the staged app (npm run package),
-// a bundled Node.js 24 runtime and the AWAS.vbs launcher. Run with: npm run installer
-import { copyFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// a bundled Node.js 24 runtime, the AWAS window (Electron, AWAS.exe) and the AWAS.vbs server helper. Run with: npm run installer
+import { copyFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -42,6 +42,27 @@ if (!existsSync(nodeExe)) await fetchNode();
 mkdirSync(join(stage, 'node'), { recursive: true });
 copyFileSync(nodeExe, join(stage, 'node', 'node.exe'));
 console.log('Bundled Node.js', execFileSync(nodeExe, ['-v']).toString().trim());
+
+// The AWAS window: Electron (desktop/main.cjs) as AWAS.exe, put next to server\, dist\ and node\.
+console.log('Packaging the AWAS window (Electron)…');
+const { packager } = await import('@electron/packager');
+const electronOut = join(root, 'release', 'electron');
+rmSync(electronOut, { recursive: true, force: true });
+const [built] = await packager({
+  dir: join(root, 'desktop'),
+  out: electronOut,
+  name: 'AWAS',
+  executableName: 'AWAS',
+  platform: 'win32',
+  arch: 'x64',
+  icon: join(root, 'awas.ico'),
+  appVersion: pkg.version,
+  asar: true,
+  overwrite: true,
+  win32metadata: { CompanyName: 'CWE Shillong', FileDescription: 'AWAS', ProductName: 'AWAS' },
+});
+cpSync(built, stage, { recursive: true });
+rmSync(electronOut, { recursive: true, force: true });
 
 // wscript wants Windows line endings.
 const vbs = join(root, 'installer', 'AWAS.vbs');

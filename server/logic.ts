@@ -765,6 +765,49 @@ export function filterRows(rows: Rec[], q: Record<string, string>): Rec[] {
 
 const collator = new Intl.Collator('en-GB', { numeric: true, sensitivity: 'base' });
 
+/**
+ * Sort key in seniority order, the same as the Seniority List: accn type, accn pool, allotment priority,
+ * date of enrolment (missing dates last), date of application, application no. Sorting on it puts pickers in seniority order.
+ */
+export function seniorityKeyFn(): (a: Rec) => string {
+  const values = (key: string) => (all("masters").find((m) => m.key === key)?.values as string[]) ?? [];
+  const cats = values("categories");
+  const pools = values("accnPools");
+  const rules = getConfig().priorityRules ?? [];
+  const pos = (list: string[], v: unknown) => String(list.indexOf(String(v ?? "")) + 1 || 99).padStart(2, "0");
+  return (a) => {
+    // A manual position (set on the Seniority List) comes first within its priority group; the rest follow by enrolment.
+    const manual = Number(a.manualSeniority) || 0;
+    const within = manual
+      ? `0|${String(manual).padStart(6, "0")}`
+      : `1|${String(a.dateOfEnrolment || "9999-12-31")}|${String(a.applicationDate || "9999-12-31")}|${String(a.applicationNo ?? "")}`;
+    return [pos(cats, a.categoryRequested), pos(pools, a.accnPool), String(priorityOf(a, rules).group).padStart(3, "0"), within].join("|");
+  };
+}
+
+/**
+ * Vacant quarters as they stood before the allotments made in a proceeding: the quarters vacant now, plus the
+ * quarters allotted in it (they were vacant until that board). Printed grouped by location and type.
+ */
+export function vacantBeforeBoard(allotments: Rec[]): Record<string, string>[] {
+  const allotted = new Map(allotments.map((s) => [String(s.quarterNo ?? ""), s] as const));
+  return all("quarters")
+    .filter((q) => q.status === "Vacant" || allotted.has(String(q.quarterNo)))
+    .map((q) => {
+      const s = allotted.get(String(q.quarterNo));
+      return {
+        quarterNo: String(q.quarterNo ?? ""),
+        category: String(q.category ?? ""),
+        location: String(q.location || q.station || ""),
+        station: String(q.station ?? ""),
+        subDivision: String(q.subDivision ?? ""),
+        accnPool: String(q.accnPool ?? ""),
+        allottedInBoard: s ? [s.allotteeName, s.orderNo && `Order ${s.orderNo}`].filter(Boolean).join(" · ") : "",
+      };
+    })
+    .sort((x, y) => x.location.localeCompare(y.location, "en-GB") || x.category.localeCompare(y.category, "en-GB") || collator.compare(x.quarterNo, y.quarterNo));
+}
+
 export function listQuery(col: Collection, q: Record<string, string>) {
   const offices = col === 'allotments' ? officeByApplication() : undefined;
   const procs = col === 'allotments' ? proceedingsByOrder() : undefined;
@@ -775,6 +818,12 @@ export function listQuery(col: Collection, q: Record<string, string>) {
     const loc = new Map(all('quarters').map((x) => [x.quarterNo, String(x.location ?? '')]));
     const applied = new Map(all('applications').map((a) => [a.applicationNo, String(a.locationRequested ?? '')]));
     source = source.map((a) => ({ ...a, location: loc.get(a.quarterNo) ?? '', appliedLocation: applied.get(a.applicationNo) ?? '' }));
+  }
+  // Seniority order for the pickers (Proceedings): applicants by seniority; allotments by their applicant's seniority.
+  if (col === 'applications' || col === 'allotments') {
+    const key = seniorityKeyFn();
+    const apps = new Map(all('applications').map((a) => [a.applicationNo, a] as const));
+    source = source.map((r) => ({ ...r, seniorityKey: key(col === 'applications' ? r : ((apps.get(r.applicationNo) ?? {}) as Rec)) }));
   }
   if (col === 'vacations') {
     // The quarter's current location, also for entries recorded before quarters had a location.
