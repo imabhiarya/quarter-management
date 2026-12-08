@@ -45,11 +45,18 @@ export function seniorityList(q: Record<string, string>) {
     a.priorityGroup = p.group;
     a.priorityLabel = p.label;
   }
+  // A manual position (set by Reorder on this list) comes first within its priority group; the rest keep the automatic order.
+  const manualFirst = (a: Rec, b: Rec) => {
+    const x = Number(a.manualSeniority) || 0;
+    const y = Number(b.manualSeniority) || 0;
+    return x && y ? x - y : x ? -1 : y ? 1 : 0;
+  };
   rows.sort(
     (a, b) =>
       rank(categories, a.categoryRequested) - rank(categories, b.categoryRequested) ||
       rank(pools, a.accnPool) - rank(pools, b.accnPool) ||
       a.priorityGroup - b.priorityGroup ||
+      manualFirst(a, b) ||
       // Missing enrolment dates go to the end of their group.
       (s(a.dateOfEnrolment) || '9999').localeCompare(s(b.dateOfEnrolment) || '9999') ||
       s(a.applicationDate).localeCompare(s(b.applicationDate)) ||

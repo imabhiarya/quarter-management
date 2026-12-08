@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { Paperclip, Pencil, Printer } from 'lucide-react';
+import { Paperclip, Pencil, Printer, Undo2 } from 'lucide-react';
 import { api, type Page, type Row } from '../lib/api';
 import { useAuth, useToast } from '../lib/context';
 import { printApplication } from '../lib/printApplication';
 import { applicationView } from '../applicationFields';
+import { SEND_BACK_TO } from '../lib/stages';
 import { Button } from './ui';
 import { ViewModal, viewItemsFor } from './Form';
-import { DocumentsModal } from './Workflow';
+import { DocumentsModal, SendBackModal } from './Workflow';
 
 const Ctx = createContext<(applicationNo: string) => void>(() => {});
 
@@ -15,6 +16,7 @@ const Ctx = createContext<(applicationNo: string) => void>(() => {});
 export function ApplicationViewerProvider({ children }: { children: ReactNode }) {
   const [app, setApp] = useState<Row | null>(null);
   const [docs, setDocs] = useState(false);
+  const [sendBack, setSendBack] = useState(false);
   const toast = useToast();
   const navigate = useNavigate();
   const { canEdit } = useAuth();
@@ -45,12 +47,18 @@ export function ApplicationViewerProvider({ children }: { children: ReactNode })
               {canEdit && (
                 <Button icon={Pencil} onClick={() => (setApp(null), navigate(`/new-application?id=${app.id}`))}>Edit</Button>
               )}
+              {canEdit && SEND_BACK_TO[app.status] && (
+                <Button icon={Undo2} onClick={() => setSendBack(true)}>Send to Previous Page</Button>
+              )}
               <Button variant="primary" onClick={() => setApp(null)}>Close</Button>
             </>
           }
         />
       )}
       {app && docs && <DocumentsModal row={app} onClose={() => setDocs(false)} />}
+      {app && sendBack && (
+        <SendBackModal row={app} onClose={() => setSendBack(false)} onDone={() => (setSendBack(false), setApp(null))} />
+      )}
     </Ctx.Provider>
   );
 }

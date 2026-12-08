@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Award, Eye, FileSpreadsheet, KeyRound, Printer, Inbox } from 'lucide-react';
+import { Award, Eye, FileSpreadsheet, KeyRound, Printer, Inbox, Undo2, ArrowUpDown } from 'lucide-react';
 import { api, type Row } from '../lib/api';
 import { PayInfo, payText } from '../components/PayInfo';
 import { useAuth, useMasters, useToast } from '../lib/context';
@@ -9,6 +9,9 @@ import { esc, printHtml, PAGE_BREAK, type PlainColumn } from '../lib/exporters';
 import { exportExcel } from '../lib/excel';
 import { Badge, Button, Card, IconButton, Label, Modal, PageHeader, Select } from '../components/ui';
 import { FilterBar, type FilterDef } from '../components/CrudPage';
+import { SendBackModal } from '../components/Workflow';
+import { SeniorityReorderModal } from '../components/SeniorityReorder';
+import { SEND_BACK_TO } from '../lib/stages';
 import { ViewModal, viewItemsFor } from '../components/Form';
 import { applicantRegister, allotUrl } from '../modules';
 import { ApplicationLink } from '../components/ApplicationViewer';
@@ -51,6 +54,8 @@ export default function Seniority() {
   const [filters, setFilters] = useState<Record<string, string>>(EMPTY);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [view, setView] = useState<Row | null>(null);
+  const [sendBackRow, setSendBackRow] = useState<Row | null>(null);
+  const [reorder, setReorder] = useState<{ category: string; accnPool: string } | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
   const [printMode, setPrintMode] = useState('*');
   const { masters } = useMasters();
@@ -147,7 +152,18 @@ export default function Seniority() {
         <Card key={cat} className="">
           <div className="flex items-center justify-between bg-gradient-to-r from-brand-700 to-brand-600 px-4 py-2 text-white">
             <h2 className="text-lg font-semibold">{cat}</h2>
-            <span className="rounded-full bg-white/20 px-3 py-0.5 text-sm font-semibold">{list.length} applicant(s)</span>
+            <div className="flex items-center gap-2">
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setReorder({ category: list[0].categoryRequested ?? '', accnPool: list[0].accnPool ?? '' })}
+                  className="no-print inline-flex items-center gap-1.5 rounded-md border border-white/60 px-3 py-0.5 text-sm font-semibold hover:bg-white/15"
+                >
+                  <ArrowUpDown className="size-4" /> Reorder
+                </button>
+              )}
+              <span className="rounded-full bg-white/20 px-3 py-0.5 text-sm font-semibold">{list.length} applicant(s)</span>
+            </div>
           </div>
           <div className="w-full overflow-x-auto">
             <table className="data-table">
@@ -193,6 +209,7 @@ export default function Seniority() {
                     <td><Badge status={r.status} /></td>
                     <td className="no-print text-center whitespace-nowrap">
                       <IconButton icon={Eye} label="View" onClick={() => setView(r)} />
+                      {canEdit && SEND_BACK_TO[r.status] && <IconButton icon={Undo2} tone="brand" label={`Send to previous page (${SEND_BACK_TO[r.status].page})`} onClick={() => setSendBackRow(r)} />}
                       {canEdit && (
                         <IconButton
                           icon={KeyRound}
@@ -235,6 +252,15 @@ export default function Seniority() {
           />
           <p className="mt-2 text-sm text-slate-600">Within each type, every accn pool has its own table. The filters on the page are also applied.</p>
         </Modal>
+      )}
+      {sendBackRow && <SendBackModal row={sendBackRow} onClose={() => setSendBackRow(null)} onDone={() => (setSendBackRow(null), setFilters((f) => ({ ...f })))} />}
+      {reorder && (
+        <SeniorityReorderModal
+          category={reorder.category}
+          accnPool={reorder.accnPool}
+          onClose={() => setReorder(null)}
+          onDone={() => (setReorder(null), setFilters((f) => ({ ...f })))}
+        />
       )}
       {view && <ViewModal title={`${view.applicationNo}`} items={viewItemsFor(applicantRegister.viewFields!, view)} onClose={() => setView(null)} />}
     </div>

@@ -9,8 +9,8 @@ import { useAuth, useMasters, useToast } from '../lib/context';
 import { fmtDate } from '../lib/format';
 import { printTable, printByGroup, type PlainColumn } from '../lib/exporters';
 import { exportExcel, readSpreadsheet, downloadTemplate } from '../lib/excel';
-import { Badge, Button, Card, DataTable, IconButton, Label, Modal, PageHeader, Pagination, Select, StatCard, cx, useConfirm, type TableColumn } from './ui';
-import { FieldInput, FormModal, ViewModal, useOptions, viewItemsFor, type FieldDef } from './Form';
+import { Badge, Button, Card, DataTable, DateInput, IconButton, Label, Modal, PageHeader, Pagination, Select, StatCard, cx, useConfirm, type TableColumn } from './ui';
+import { FieldInput, FormModal, ViewModal, clearFormDraft, formDraftKey, readFormDraft, useOptions, viewItemsFor, type FieldDef } from './Form';
 
 type Values = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -121,6 +121,8 @@ export type ModuleConfig = {
   rowView?: boolean;
   /** Extra buttons in the details window, e.g. Print. */
   viewFooter?: (ctx: Ctx, row: Row, close: () => void) => ReactNode;
+  /** Extra button in the Add / Edit window that shows the entries as they would print (nothing is saved). */
+  formPreview?: { label: string; render: (values: Values, close: () => void) => ReactNode };
   /** Tabs after `tabs` that show their own content instead of this table. */
   extraTabs?: { label: string; render: () => ReactNode }[];
   /** Extra content shown above the table toolbar. */
@@ -187,7 +189,8 @@ function FilterField({ f, value, onChange }: { f: FilterDef; value: string; onCh
   }, [f.optionsFrom]);
   const options = f.optionsFrom ? (loaded ?? []) : fixed;
   if (f.lookup) return <FieldInput field={{ name: f.name, label: f.label, type: 'lookup', lookup: f.lookup }} value={value} onChange={(v) => onChange(String(v ?? ''))} />;
-  if (f.type === 'text' || f.type === 'date' || f.type === 'month')
+  if (f.type === 'date') return <DateInput id={`f-${f.name}`} value={value} onChange={onChange} />;
+  if (f.type === 'text' || f.type === 'month')
     return <input id={`f-${f.name}`} className="input" type={f.type} value={value} placeholder={f.placeholder} onChange={(e) => onChange(e.target.value)} />;
   return <Select id={`f-${f.name}`} value={value} onChange={onChange} options={options} placeholder={f.required ? undefined : (f.allLabel ?? `All ${f.label}`)} />;
 }
@@ -420,7 +423,7 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
   const navigate = useNavigate();
   const toast = useToast();
   const confirm = useConfirm();
-  const { canEdit } = useAuth();
+  const { canEdit, user } = useAuth();
 
   const [params, setParams] = useSearchParams();
   const initialFilters = useMemo(() => Object.fromEntries((cfg.filters ?? []).map((f) => [f.name, f.default?.() ?? ''])), [cfg]);
@@ -437,6 +440,12 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [modal, setModal] = useState<ReactNode>(null);
   const [version, setVersion] = useState(0);
+  // Unsaved entries of a new record stay on this computer; the page says so until they are saved or discarded.
+  const draftName = cfg.add && !cfg.add.to ? `${cfg.key}-${tab}` : null;
+  const [hasDraft, setHasDraft] = useState(false);
+  useEffect(() => {
+    setHasDraft(!!draftName && !!readFormDraft(formDraftKey(user?.username, draftName)));
+  }, [draftName, user?.username, modal]);
 
   const query = useMemo(() => {
     const q: Record<string, string> = { ...cfg.baseQuery, ...cfg.tabs?.[tab]?.query };
@@ -498,6 +507,9 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
         fields={cfg.fields}
         initial={initial}
         isEdit={!!row}
+        // A new record opened from another page (prefilled) starts clean; otherwise its unsaved entries are kept per tab.
+        draftKey={row || prefill ? undefined : `${cfg.key}-${tab}`}
+        preview={cfg.formPreview}
         onClose={close}
         onSubmit={async (values) => {
           const saved = await api<Row>(row ? `/c/${cfg.collection}/${row.id}` : `/c/${cfg.collection}`, { method: row ? 'PUT' : 'POST', body: values });
@@ -748,6 +760,24 @@ export function CrudPage({ cfg, embedded }: { cfg: ModuleConfig; embedded?: bool
       )}
 
       {extra ? extra.render() : <>
+      {hasDraft && !modal && draftName && (
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          <span>You have <b>unsaved entries</b> for a new {singular}. They stay on this computer until you save them or discard them.</span>
+          <span className="flex gap-2">
+            <Button variant="primary" size="sm" onClick={() => openForm(null)}>Continue entering</Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                clearFormDraft(formDraftKey(user?.username, draftName));
+                setHasDraft(false);
+              }}
+            >
+              Discard
+            </Button>
+          </span>
+        </div>
+      )}
       {cfg.statsFirst ? <>{stats}{filterBar}</> : <>{filterBar}{stats}</>}
 
       {cfg.topPanel?.(ctx)}

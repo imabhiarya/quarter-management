@@ -6,7 +6,7 @@ import { isoDate } from '../lib/format';
 import { FieldInput, type FieldDef } from './Form';
 
 type Values = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-import { Button, Label, Modal, Select, cx } from './ui';
+import { DateInput, Button, Label, Modal, Select, cx } from './ui';
 
 type Line = {
   quarterNo: string;
@@ -225,11 +225,11 @@ export function PastBoardModal({ onClose, onDone }: { onClose: () => void; onDon
                 </div>
                 <div>
                   <Label htmlFor={`pb-d-${i}`}>Allotment Date</Label>
-                  <input id={`pb-d-${i}`} type="date" className="input" value={l.allotmentDate} onChange={(e) => setLine(i, { allotmentDate: e.target.value })} />
+                  <DateInput id={`pb-d-${i}`} value={l.allotmentDate} onChange={(v) => setLine(i, { allotmentDate: v })} />
                 </div>
                 <div>
                   <Label htmlFor={`pb-t-${i}`}>Taken Over On (if already)</Label>
-                  <input id={`pb-t-${i}`} type="date" className="input" value={l.occupiedOn} onChange={(e) => setLine(i, { occupiedOn: e.target.value })} />
+                  <DateInput id={`pb-t-${i}`} value={l.occupiedOn} onChange={(v) => setLine(i, { occupiedOn: v })} />
                 </div>
                 <div className="sm:col-span-3">
                   <input className="input" placeholder="Remarks by the Board for this allotment" value={l.boardRemarks} onChange={(e) => setLine(i, { boardRemarks: e.target.value })} />

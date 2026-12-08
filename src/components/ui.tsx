@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2, X, Inbox, type LucideIcon } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { CalendarDays, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2, X, Inbox, type LucideIcon } from 'lucide-react';
 import { Link } from 'react-router';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -393,6 +394,9 @@ export function Select({ value, onChange, options, placeholder, id, disabled, in
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  // Where the list is drawn on screen. It is placed in a layer above the page, so the edge of a form section cannot cut it off.
+  const [pos, setPos] = useState<{ zoom: number; left: number; width: number; top?: number; bottom?: number } | null>(null);
 
   const needle = query.trim().toLowerCase();
   const matches = items.filter((o) => !needle || o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle)).slice(0, 200);
@@ -406,10 +410,54 @@ export function Select({ value, onChange, options, placeholder, id, disabled, in
     setQuery('');
   };
 
+  // When the list closes without a pick (click elsewhere, Tab away, or Search), a typed value still counts:
+  // the exact match, or the only match. Anything else keeps the previous value.
+  const commitTyped = () => {
+    if (!open) return;
+    const typed = query.trim().toLowerCase();
+    if (typed) {
+      const hit = items.find((o) => o.label.toLowerCase() === typed || o.value.toLowerCase() === typed) ?? (matches.length === 1 ? matches[0] : undefined);
+      if (hit && hit.value !== (value ?? '')) onChange(hit.value);
+    }
+    setOpen(false);
+    setQuery('');
+  };
+  const commitRef = useRef(commitTyped);
+  commitRef.current = commitTyped;
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const box = boxRef.current;
+      const r = box?.getBoundingClientRect();
+      if (!box || !r) return;
+      // The page text can be zoomed (see Layout); the list is zoomed the same way, so its coordinates are divided by that zoom.
+      const zoom = Number(getComputedStyle(box.closest('.page-scroll') ?? document.documentElement).getPropertyValue('zoom')) || 1;
+      // Open upwards when there is not enough room below the box and more room above it.
+      const roomBelow = window.innerHeight - r.bottom;
+      const flip = roomBelow < 220 && r.top > roomBelow;
+      setPos({
+        zoom,
+        left: r.left / zoom,
+        width: r.width / zoom,
+        ...(flip ? { bottom: (window.innerHeight - r.top + 4) / zoom } : { top: (r.bottom + 4) / zoom }),
+      });
+    };
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) (setOpen(false), setQuery(''));
+      const t = e.target as Node;
+      if (boxRef.current?.contains(t) || listRef.current?.contains(t)) return;
+      commitRef.current();
     };
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
@@ -429,6 +477,7 @@ export function Select({ value, onChange, options, placeholder, id, disabled, in
         placeholder={placeholder ?? 'Select…'}
         value={open ? query : label}
         onFocus={(e) => (setOpen(true), setQuery(''), e.currentTarget.select())}
+        onBlur={() => commitRef.current()}
         onChange={(e) => (setQuery(e.target.value), setOpen(true))}
         onKeyDown={(e) => {
           if (!open && (e.key === 'ArrowDown' || e.key === 'Enter')) return setOpen(true);
@@ -439,8 +488,8 @@ export function Select({ value, onChange, options, placeholder, id, disabled, in
         }}
       />
       <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-slate-400">▾</span>
-      {open && !disabled && (
-        <ul role="listbox" className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg">
+      {open && !disabled && pos && createPortal(
+        <ul ref={listRef} role="listbox" style={{ position: 'fixed', zoom: pos.zoom, left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom }} className="z-[80] max-h-64 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg">
           {shown.length === 0 && <li className="px-3 py-2 text-slate-500">No match</li>}
           {shown.map((o, i) => (
             <li key={o.value || '__none'} role="option" aria-selected={o.value === (value ?? '')}>
@@ -455,8 +504,119 @@ export function Select({ value, onChange, options, placeholder, id, disabled, in
               </button>
             </li>
           ))}
-        </ul>
+        </ul>,
+        document.body,
       )}
     </div>
   );
 }
+
+/* ------------------------------ Dates ------------------------------ */
+
+/** Keeps only the digits and adds the slashes as the user types: 08122026 → 08/12/2026. */
+function maskDate(raw: string): string {
+  const d = raw.replace(/\D/g, '').slice(0, 8);
+  if (d.length <= 2) return d;
+  if (d.length <= 4) return `${d.slice(0, 2)}/${d.slice(2)}`;
+  return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
+}
+
+/** dd/mm/yyyy → yyyy-mm-dd; blank unless it is a real calendar date. */
+export function parseDate(text: string): string {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text.trim());
+  if (!m) return '';
+  const [, dd, mm, yyyy] = m;
+  const day = Number(dd);
+  const month = Number(mm);
+  const year = Number(yyyy);
+  if (year < 1900) return '';
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return '';
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/** yyyy-mm-dd → dd/mm/yyyy (blank when there is no date). */
+const toText = (iso: string) => (/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
+
+/**
+ * Date box that can be typed by hand (dd/mm/yyyy) or picked from the calendar button.
+ * The value is still a yyyy-mm-dd string, so the rest of the app is unchanged.
+ */
+export function DateInput({ id, value, onChange, disabled, invalid, min, max, title, 'aria-label': ariaLabel }: {
+  id?: string; value: string; onChange: (iso: string) => void; disabled?: boolean; invalid?: boolean;
+  min?: string; max?: string; title?: string; 'aria-label'?: string;
+}) {
+  const iso = value ?? '';
+  const [text, setText] = useState(() => toText(iso));
+  const [focused, setFocused] = useState(false);
+  const pickerRef = useRef<HTMLInputElement>(null);
+  // Follow a value set from outside (a saved record, a reset) without overwriting what is being typed.
+  useEffect(() => {
+    setText((t) => (parseDate(t) === (value ?? '') ? t : toText(value ?? '')));
+  }, [value]);
+
+  const tooEarly = !!iso && !!min && iso < min;
+  const tooLate = !!iso && !!max && iso > max;
+  const unfinished = text.length > 0 && text.length < 10 && !focused;
+  const bad = !!invalid || tooEarly || tooLate || (text.length === 10 && !parseDate(text)) || unfinished;
+
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        maxLength={10}
+        placeholder="dd/mm/yyyy"
+        disabled={disabled}
+        title={title ?? (tooEarly ? `Date must be on or after ${toText(min!)}` : tooLate ? `Date must be on or before ${toText(max!)}` : undefined)}
+        aria-label={ariaLabel}
+        className={cx('input pr-10', bad && 'invalid')}
+        value={text}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onChange={(e) => {
+          const next = maskDate(e.target.value);
+          setText(next);
+          onChange(parseDate(next));
+        }}
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        disabled={disabled}
+        aria-label="Open calendar"
+        title="Pick from calendar"
+        className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-slate-500 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-40"
+        onClick={() => {
+          const p = pickerRef.current;
+          if (!p) return;
+          try {
+            p.showPicker();
+          } catch {
+            p.click();
+          }
+        }}
+      >
+        <CalendarDays className="size-[18px]" />
+      </button>
+      <input
+        ref={pickerRef}
+        type="date"
+        tabIndex={-1}
+        aria-hidden="true"
+        min={min}
+        max={max}
+        value={iso}
+        disabled={disabled}
+        onChange={(e) => {
+          setText(toText(e.target.value));
+          onChange(e.target.value);
+        }}
+        className="pointer-events-none absolute right-0 bottom-0 size-px opacity-0"
+      />
+    </div>
+  );
+}
+

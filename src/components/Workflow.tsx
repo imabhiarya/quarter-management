@@ -6,11 +6,12 @@ import { payText } from './PayInfo';
 import { RuleChooser, brief } from './RuleChooser';
 import { api, openUpload, downloadUpload, type Page, type Row } from '../lib/api';
 import { useAuth, useMasters, useToast } from '../lib/context';
-import { printProceedingsDoc, type ProceedingsParts } from '../lib/printProceedings';
+import { printProceedingsBlank, printProceedingsDoc, printProceedingsPreview, type ProceedingsParts } from '../lib/printProceedings';
+import { SEND_BACK_TO } from '../lib/stages';
 import { getScrutinyMode, setScrutinyMode, type ScrutinyMode } from '../lib/scrutinyMode';
 import { fmtDate } from '../lib/format';
 import { printOrderLetter, defaultLetterTitle, defaultRetentionTitle, type LetterKind, type Signatory } from '../lib/printAllotmentLetter';
-import { Badge, Button, IconButton, Label, Modal, Select, useConfirm } from './ui';
+import { DateInput, Badge, Button, IconButton, Label, Modal, Select, useConfirm } from './ui';
 import { FileLink, FormModal } from './Form';
 import { signatoryFields } from '../signatoryFields';
 
@@ -143,22 +144,41 @@ export function ReorderModal({ onClose, onDone }: { onClose: () => void; onDone:
 
 
 
-/** Choose which parts of a proceeding to print; appendices are read live from Quarter Allotment and Waiting List. */
-export function PrintProceedingsModal({ row, onClose }: { row: Row; onClose: () => void }) {
-  const rejectedCount = Array.isArray(row.rejections) ? row.rejections.length : 0;
-  const waitingCount = Array.isArray(row.waitingList) ? row.waitingList.length : 0;
-  const [parts, setParts] = useState<ProceedingsParts>({ proceedings: true, appendixA: true, appendixB: true, appendixC: rejectedCount > 0 });
+/**
+ * Choose which parts of a proceeding to print; appendices are read live from Quarter Allotment and Waiting List.
+ * Preview (no saved row, e.g. from the Add/Edit form or with nothing selected): shows the appendices as they would
+ * print if the proceeding were saved with these entries. Nothing is saved.
+ */
+export function PrintProceedingsModal({ row, draft, onClose }: { row?: Row | null; draft?: Partial<Row>; onClose: () => void }) {
+  const preview = !row;
+  const src: Partial<Row> = row ?? draft ?? {};
+  const rejectedCount = Array.isArray(src.rejections) ? src.rejections.length : 0;
+  const waitingCount = Array.isArray(src.waitingList) ? src.waitingList.length : 0;
+  const vacantCount = Array.isArray(src.vacantQuarters) ? src.vacantQuarters.length : 0;
+  const seniorityCount = Array.isArray(src.seniorityList) ? src.seniorityList.length : 0;
+  const seniorityWanted = src.includeSeniority !== 'No';
+  const [parts, setParts] = useState<ProceedingsParts>({
+    proceedings: true,
+    appendixA: true,
+    appendixB: true,
+    appendixC: preview || rejectedCount > 0,
+    appendixD: true,
+    appendixE: preview ? seniorityWanted : seniorityCount > 0,
+  });
   const [busy, setBusy] = useState(false);
+  const [blank, setBlank] = useState(false);
   const toast = useToast();
   const opts: [keyof ProceedingsParts, string, string][] = [
     ['proceedings', 'Proceedings', 'Authority, presiding officer, members and decisions'],
     ['appendixA', "Appendix 'A' – Quarter Allotment", 'Allotments in these proceedings, with every detail from each individual application'],
     ['appendixB', "Appendix 'B' – Waiting List", waitingCount ? `The ${waitingCount} waiting-list applicant(s) selected in these proceedings, with full application details` : 'Whole current waiting list by accn type (none selected in these proceedings), with full application details'],
     ['appendixC', "Appendix 'C' – Applications Rejected", rejectedCount ? `The ${rejectedCount} rejected application(s) selected in these proceedings, with reason and rule` : 'No rejected applications selected in these proceedings yet'],
+    ['appendixD', "Appendix 'D' – Vacant Quarters before Allotment", vacantCount ? `${vacantCount} quarter(s) vacant before the allotments of this board, location and type wise` : 'Vacant quarters before the allotments of this board, location and type wise (recorded when the proceedings are saved)'],
+    ['appendixE', "Appendix 'E' – Seniority List", preview ? (seniorityWanted ? 'The seniority list by the allotment priority rules, worked out now (it is taken on the day the proceedings are saved)' : 'Not attached: Include Seniority List is set to No') : seniorityCount ? `Seniority list attached to these proceedings: ${seniorityCount} applicant(s), as per the allotment priority, as on the day it was taken` : 'No seniority list is attached to these proceedings (Edit the proceedings and set Include Seniority List to Yes)'],
   ];
   return (
     <Modal
-      title={`Print ${row.proceedingsNo}`}
+      title={blank ? 'Blank format – proceedings and appendices' : preview ? 'Preview – appendices as they will print' : `Print ${row.proceedingsNo}`}
       onClose={onClose}
       footer={
         <>
@@ -171,7 +191,9 @@ export function PrintProceedingsModal({ row, onClose }: { row: Row; onClose: () 
             onClick={async () => {
               setBusy(true);
               try {
-                await printProceedingsDoc(row.id, parts);
+                if (blank) await printProceedingsBlank(parts);
+                else if (row) await printProceedingsDoc(row.id, parts);
+                else await printProceedingsPreview(src, parts);
                 onClose();
               } catch (e) {
                 toast.error(e);
@@ -180,11 +202,18 @@ export function PrintProceedingsModal({ row, onClose }: { row: Row; onClose: () 
               }
             }}
           >
-            Print
+            {blank ? 'Print blank form' : preview ? 'Print preview' : 'Print'}
           </Button>
         </>
       }
     >
+      <label className="mb-3 flex cursor-pointer items-start gap-3 rounded-lg border-2 border-dashed border-brand-300 px-3 py-2.5 hover:bg-brand-50">
+        <input type="checkbox" className="mt-1 size-4 accent-brand-700" checked={blank} onChange={(e) => setBlank(e.target.checked)} />
+        <span>
+          <span className="block font-semibold text-slate-900">Blank format – print without data</span>
+          <span className="text-sm text-slate-600">Only the headings, columns and empty rows of the parts ticked below, to fill in by hand. No record is printed.</span>
+        </span>
+      </label>
       <div className="space-y-2">
         {opts.map(([k, label, hint]) => (
           <label key={k} className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 px-3 py-2.5 hover:bg-brand-50">
@@ -605,9 +634,9 @@ export function BulkOrderModal({ onClose, kind = 'allotment', caseType = '', ini
           <Label htmlFor="bulk-office">Office</Label>
           <Select id="bulk-office" value={office} onChange={setOffice} options={offices} placeholder="All offices" />
         </div>
-        <div><Label htmlFor="bulk-from">{isAllot ? 'Allotment Date From' : 'Period Starting From'}</Label><input id="bulk-from" type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
-        <div><Label htmlFor="bulk-to">To</Label><input id="bulk-to" type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} /></div>
-        <div><Label htmlFor="bulk-date" required>Order Date</Label><input id="bulk-date" type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} /></div>
+        <div><Label htmlFor="bulk-from">{isAllot ? 'Allotment Date From' : 'Period Starting From'}</Label><DateInput id="bulk-from" value={from} onChange={(v) => setFrom(v)} /></div>
+        <div><Label htmlFor="bulk-to">To</Label><DateInput id="bulk-to" value={to} onChange={(v) => setTo(v)} /></div>
+        <div><Label htmlFor="bulk-date" required>Order Date</Label><DateInput id="bulk-date" value={date} onChange={(v) => setDate(v)} /></div>
         <div className="sm:col-span-3">
           <Label htmlFor="bulk-no" required>Combined Order No.</Label>
           <input id="bulk-no" className="input" value={orderNo} onChange={(e) => setOrderNo(e.target.value)} />
@@ -969,7 +998,7 @@ export function PrintOrderModal({ row, onClose, kind = 'allotment' }: { row: Row
       {!isAllot && (
         <div className="mb-3 grid gap-3 sm:grid-cols-2">
           <div><Label htmlFor="o-no" required>Order No.</Label><input id="o-no" className="input" value={orderNo} onChange={(e) => setOrderNo(e.target.value)} /></div>
-          <div><Label htmlFor="o-date" required>Order Date</Label><input id="o-date" type="date" className="input" value={date} onChange={(e) => setDate(e.target.value)} /></div>
+          <div><Label htmlFor="o-date" required>Order Date</Label><DateInput id="o-date" value={date} onChange={(v) => setDate(v)} /></div>
         </div>
       )}
       <LetterFields kind={kind} value={f} onChange={(v) => setF((x) => ({ ...x, ...v }))} />
@@ -1104,7 +1133,7 @@ export function OccupationModal({ row, mode, onClose, onDone }: { row: Row; mode
       {mode === 'occupied' && (
         <div className="mb-3">
           <Label htmlFor="occ-date" required>Taken over (occupied) on</Label>
-          <input id="occ-date" type="date" className="input" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
+          <DateInput id="occ-date" value={date} max={today} onChange={setDate} />
         </div>
       )}
       {mode === 'defer' && (
@@ -1112,7 +1141,7 @@ export function OccupationModal({ row, mode, onClose, onDone }: { row: Row; mode
           <p className="mb-3 text-sm text-slate-600">Deferment applied for by the individual on genuine grounds, as per the applicable Govt decision under SRO 308.</p>
           <div className="mb-3">
             <Label htmlFor="occ-defer" required>Take-over deferred up to</Label>
-            <input id="occ-defer" type="date" className="input" value={date} min={today} onChange={(e) => setDate(e.target.value)} />
+            <DateInput id="occ-defer" value={date} min={today} onChange={setDate} />
           </div>
         </>
       )}
@@ -1125,6 +1154,55 @@ export function OccupationModal({ row, mode, onClose, onDone }: { row: Row; mode
       )}
       <Label htmlFor="occ-remarks" required={mode === 'defer'}>{mode === 'defer' ? 'Reason for deferment' : 'Remarks'}</Label>
       <textarea id="occ-remarks" rows={2} className="input" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+      {error && <p role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+    </Modal>
+  );
+}
+
+/**
+ * Send an application back to the previous page, from any stage, to be checked again. The reason is required and
+ * each move is kept in the application's stage history. Allotted: the allotment is cancelled and the quarter is vacant again.
+ */
+export function SendBackModal({ row, onClose, onDone }: { row: Row; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const step = SEND_BACK_TO[row.status];
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const submit = async () => {
+    if (!reason.trim()) return setError('Give the reason for sending the application back, so the record shows why it is being checked again.');
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/c/applications/${row.id}/send-back`, { method: 'POST', body: { reason: reason.trim() } });
+      toast.success(`${row.applicationNo} sent back to ${step.to}. It is now on the ${step.page} page.`);
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title="Send Back to Previous Page"
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" icon={Undo2} loading={busy} onClick={submit}>Send Back</Button>
+        </>
+      }
+    >
+      <div className="mb-4 rounded-lg bg-slate-50 px-4 py-3 text-sm">
+        <div className="font-semibold text-slate-900">{row.rank && row.rank !== 'Civilian' ? `${row.rank} ` : ''}{row.name} <span className="font-normal text-slate-600">({row.serviceNo})</span></div>
+        <div className="text-slate-600">Application {row.applicationNo} · currently <Badge status={row.status} /> · goes back to <b>{step.to}</b> ({step.page})</div>
+        {row.status === 'Allotted' && <div className="mt-2 font-semibold text-red-700">The allotment order is cancelled and the quarter becomes vacant again.</div>}
+      </div>
+      <Label htmlFor="sb-reason" required>Reason for sending back</Label>
+      <textarea id="sb-reason" className="input" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Quarter type / rule to be checked again" />
       {error && <p role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
     </Modal>
   );

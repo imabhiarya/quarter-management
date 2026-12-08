@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, ListOrdered, Plus, Save, Trash2, Undo2 } fro
 import { api, type Row } from '../lib/api';
 import { useAuth, useMasters, useToast } from '../lib/context';
 import { cleanRule, ruleKey, ruleLabel, ruleProblem, type PriorityRule } from '../lib/priority';
-import { Button, Select, cx } from './ui';
+import { Button, DateInput, Select, cx } from './ui';
 
 export type { PriorityRule };
 export { ruleLabel };
@@ -145,8 +145,8 @@ export function PriorityControls({ rules, onSave, className }: { rules: Priority
               <F label="Office"><Select id={`prio-office-${i}`} value={r.office} disabled={!canEdit} onChange={(v) => setRow(i, { office: v })} options={officeOpts} placeholder="Any office" /></F>
               <F label="Type of Application"><Select id={`prio-type-${i}`} value={r.type} disabled={!canEdit} onChange={(v) => setRow(i, { type: v })} options={TYPE_OPTIONS} placeholder="Any type (Change & Fresh)" /></F>
               <F label="Ground of Application"><Select id={`prio-ground-${i}`} value={r.ground ?? ''} disabled={!canEdit} onChange={(v) => setRow(i, { ground: v })} options={groundOpts} placeholder="Any ground" /></F>
-              <F label="Date of Enrolment – From"><input id={`prio-from-${i}`} type="date" aria-label={`Priority ${i + 1}: date of enrolment from`} title="Enrolled on or after (leave blank for any)" className="input" disabled={!canEdit} value={r.enrolFrom ?? ''} onChange={(e) => setRow(i, { enrolFrom: e.target.value })} /></F>
-              <F label="Date of Enrolment – To"><input id={`prio-to-${i}`} type="date" aria-label={`Priority ${i + 1}: date of enrolment to`} title="Enrolled on or before (leave blank for any)" className="input" disabled={!canEdit} value={r.enrolTo ?? ''} onChange={(e) => setRow(i, { enrolTo: e.target.value })} /></F>
+              <F label="Date of Enrolment – From"><DateInput id={`prio-from-${i}`} aria-label={`Priority ${i + 1}: date of enrolment from`} title="Enrolled on or after (leave blank for any)" disabled={!canEdit} value={r.enrolFrom ?? ''} onChange={(v) => setRow(i, { enrolFrom: v })} /></F>
+              <F label="Date of Enrolment – To"><DateInput id={`prio-to-${i}`} aria-label={`Priority ${i + 1}: date of enrolment to`} title="Enrolled on or before (leave blank for any)" disabled={!canEdit} value={r.enrolTo ?? ''} onChange={(v) => setRow(i, { enrolTo: v })} /></F>
               {canEdit ? (
                 <button type="button" className="grid size-9 place-items-center justify-self-end sm:col-span-3 xl:col-span-1 rounded-lg text-red-600 hover:bg-red-50" aria-label={`Remove priority ${i + 1}`} onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}>
                   <Trash2 className="size-4" />

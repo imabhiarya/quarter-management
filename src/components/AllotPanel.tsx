@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { KeyRound, UserCheck, Save, Paperclip, Inbox, CheckCircle2, Printer } from 'lucide-react';
+import { KeyRound, UserCheck, Save, Paperclip, Inbox, CheckCircle2, Printer, Undo2 } from 'lucide-react';
 import { api, type Page, type Row } from '../lib/api';
 import { PayInfo, payDetail, payText } from './PayInfo';
 import { printTable } from '../lib/exporters';
 import { useAuth, useMasters, useToast } from '../lib/context';
 import { fmtDate, isoDate } from '../lib/format';
-import { Badge, Button, Card, Label, Modal, Select, cx } from './ui';
-import { DocumentsModal } from './Workflow';
+import { DateInput, Badge, Button, Card, Label, Modal, Select, cx } from './ui';
+import { DocumentsModal, SendBackModal } from './Workflow';
+import { SEND_BACK_TO } from '../lib/stages';
 import { ApplicationLink } from './ApplicationViewer';
 import { PriorityChip, PriorityControls, priorityText, ruleLabel, usePriorityRules } from './PriorityControls';
 
@@ -138,11 +139,11 @@ function AllotModal({ app, vacant, initialQuarter, onClose, onDone }: { app: Row
       )}
 
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
-        <div><Label htmlFor="al-date" required>Allotment Date</Label><input id="al-date" type="date" className="input" value={allotmentDate} onChange={(e) => setAllotmentDate(e.target.value)} /></div>
-        <div><Label htmlFor="al-from" required>From Date</Label><input id="al-from" type="date" className="input" value={fromDate} onChange={(e) => setFromDate(e.target.value)} /></div>
+        <div><Label htmlFor="al-date" required>Allotment Date</Label><DateInput id="al-date" value={allotmentDate} onChange={(v) => setAllotmentDate(v)} /></div>
+        <div><Label htmlFor="al-from" required>From Date</Label><DateInput id="al-from" value={fromDate} onChange={(v) => setFromDate(v)} /></div>
         <div>
           <Label htmlFor="al-to">To Date / Retention Upto</Label>
-          <input id="al-to" type="date" className="input" value={toDate} onChange={(e) => setToDate(e.target.value)} />
+          <DateInput id="al-to" value={toDate} onChange={(v) => setToDate(v)} />
           <p className="mt-1 text-xs text-slate-500">Blank = standard tenure</p>
         </div>
         <div className="sm:col-span-3"><Label htmlFor="al-rem">Remarks</Label><textarea id="al-rem" rows={2} className="input" value={remarks} onChange={(e) => setRemarks(e.target.value)} /></div>
@@ -405,6 +406,11 @@ export function AllotPanel({ onAllotted, version }: { onAllotted: () => void; ve
                   </td>
                   <td className="no-print text-center whitespace-nowrap">
                     <Button size="sm" icon={Paperclip} className="mx-0.5" onClick={() => setModal(<DocumentsModal row={a} onClose={close} />)}>Documents</Button>
+                    {canEdit && SEND_BACK_TO[a.status] && (
+                      <Button size="sm" icon={Undo2} className="mx-0.5" title={`Send back to ${SEND_BACK_TO[a.status].page}`} onClick={() => setModal(<SendBackModal row={a} onClose={close} onDone={() => (close(), onAllotted())} />)}>
+                        Send to Previous Page
+                      </Button>
+                    )}
                     {canEdit && (
                       <Button size="sm" variant="primary" icon={KeyRound} className="mx-0.5" disabled={!free} title={free ? undefined : `No vacant ${entitledType(a)} quarter`} onClick={() => openAllot(a)}>
                         Allot

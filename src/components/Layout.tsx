@@ -280,6 +280,26 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [pathname]);
   useEffect(() => setNavOpen(false), [pathname]);
 
+  // Ctrl + mouse wheel over a page makes its text bigger or smaller. The page keeps its full width; the menu and header do not change.
+  const [textZoom, setTextZoom] = useState(() => Math.min(1.6, Math.max(0.8, Number(localStorage.getItem('awas.textZoom')) || 1)));
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setTextZoom((z) => Math.min(1.6, Math.max(0.8, Math.round((z - Math.sign(e.deltaY) * 0.05) * 100) / 100)));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+  useEffect(() => {
+    try {
+      localStorage.setItem('awas.textZoom', String(textZoom));
+    } catch { /* storage blocked: the zoom simply resets on reload */ }
+  }, [textZoom]);
+
   return (
     <div className="app-shell grid h-screen grid-cols-[minmax(0,1fr)] grid-rows-[88px_minmax(0,1fr)] overflow-hidden bg-slate-50">
       <header className="app-header no-print relative z-30 flex h-[88px] shrink-0 items-center gap-3 overflow-visible bg-[linear-gradient(110deg,#3b0617_0%,#6b0d2e_35%,#7a1040_60%,#4c1d5e_100%)] px-3 text-white shadow-lg shadow-brand-900/30 sm:px-5">
@@ -367,7 +387,7 @@ export function Layout({ children }: { children: ReactNode }) {
             ))}
           </nav>
         </aside>
-        <main className="min-h-0 min-w-0 flex-1 overflow-hidden p-2 sm:p-3 flex flex-col"><div className="page-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">{children}</div></main>
+        <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-hidden p-2 sm:p-3 flex flex-col"><div className="page-scroll flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" style={{ zoom: textZoom }}>{children}</div></main>
         </div>
       </div>
     </div>

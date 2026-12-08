@@ -10,8 +10,9 @@ import { seed, MASTERS } from './seed.ts';
 import { hashPassword, verifyPassword, signToken, verifyToken, randomPassword } from './auth.ts';
 import {
   COLLECTIONS, type Collection, prepareCreate, prepareUpdate, afterWrite, beforeDelete, decorate,
-  nextNumber, listQuery, getRecord, getConfig, DEFAULT_CONFIG, occupation, proceedingsByOrder, priorityFor, WAITING_STATUSES,
+  nextNumber, listQuery, getRecord, getConfig, DEFAULT_CONFIG, occupation, proceedingsByOrder, priorityFor, WAITING_STATUSES, vacantBeforeBoard,
 } from './logic.ts';
+import { boardSnapshot } from './boards.ts';
 import { quarterStats, waitingStats, dashboardStats, notifications, seniorityList, waitingList, vacancyMatrix, quartersByLocation, applicationsByLocation } from './stats.ts';
 import { buildReport } from './reports.ts';
 import { approveMutualExchange } from './exchange.ts';
@@ -21,6 +22,7 @@ import { draftReply } from './replyDraft.ts';
 import { suggestAllotments, applyAllotments, changeAllotmentQuarter } from './autoAllot.ts';
 import { extractPolicy, assess, backfillPolicies, entitlementTable } from './scrutiny.ts';
 import { cleanRule, isCatchAll, ruleKey, ruleLabel, ruleProblem } from '../src/lib/priority.ts';
+import { SEND_BACK_TO } from '../src/lib/stages.ts';
 import { buildZip, type ZipEntry } from './zip.ts';
 import { mailStatus, saveMailSecret, sendMails } from './mail.ts';
 import { BACKUP_DIR, backupPath, copyStatus, createBackup, deleteBackup, isBackupName, listBackups, listDrives, restoreBackup, setCopyFolder, startAutomaticBackups } from './backup.ts';
@@ -581,7 +583,7 @@ app.post('/api/proceedings/past-board', async (c) => {
       afterWrite('allotments', rec, null); // quarter → Occupied, application → Allotted
       snapshots.push({ orderNo, allotmentDate, quarterNo: qno, category: q!.category, rank: rec.rank, allotteeName: rec.allotteeName, serviceNo: rec.serviceNo, applicationNo: rec.applicationNo, boardRemarks: String(l.boardRemarks ?? '') });
     });
-    const saved = insert('proceedings', { ...proc, allotments: snapshots, pastBoard: true });
+    const saved = insert('proceedings', boardSnapshot({ ...proc, allotments: snapshots, pastBoard: true }));
     return { proceedings: saved, created: snapshots.length };
   });
   return c.json(result, 201);
@@ -865,12 +867,13 @@ app.get('/api/scrutiny/:id', (c) => c.json(assess(getRecord('applications', Numb
  * Appendix A – the allotments in the proceeding, each with its quarter and full application;
  * Appendix B – the current waiting list with full applications.
  */
-app.get('/api/proceedings/:id/appendix', (c) => {
-  const p = decorate('proceedings', getRecord('proceedings', Number(c.req.param('id'))));
+/** The appendices of a proceeding: from a saved record, or from a draft of one (preview: nothing is saved). */
+function proceedingAppendix(p: Rec, preview: boolean) {
+  const allotmentRows: Rec[] = Array.isArray(p.allotments) ? p.allotments.filter(Boolean) : [];
   const allotments = new Map(all('allotments').map((a) => [a.orderNo, a]));
   const quarters = new Map(all('quarters').map((q) => [q.quarterNo, q]));
   const apps = new Map(all('applications').map((a) => [a.applicationNo, decorate('applications', a)]));
-  const appendixA = (p.allotments as Rec[]).map((s) => {
+  const appendixA = allotmentRows.map((s) => {
     const a = allotments.get(s.orderNo);
     return {
       allotment: a ? { ...a, ...occupation(a) } : { ...s, status: 'Deleted' },
@@ -890,8 +893,15 @@ app.get('/api/proceedings/:id/appendix', (c) => {
   const appendixB = picked.length ? picked.map((s) => ({ ...(waiting.get(s.applicationNo) ?? live(s)), boardRemarks: s.boardRemarks ?? '' })) : waitingList();
   // Appendix C: rejected applications selected for these proceedings.
   const appendixC = (Array.isArray(p.rejections) ? p.rejections : []).map(live);
-  return c.json({ proceeding: p, appendixA, appendixB, appendixBSelected: picked.length > 0, appendixC, config: getConfig(), categories });
-});
+  // Appendix D: vacant quarters before this board (kept from the save; computed now for older proceedings).
+  const appendixD = Array.isArray(p.vacantQuarters) ? p.vacantQuarters : vacantBeforeBoard(allotmentRows);
+  // Appendix E: the seniority list attached to these proceedings (none if it was not attached).
+  const appendixE = Array.isArray(p.seniorityList) ? p.seniorityList : [];
+  return { proceeding: p, appendixA, appendixB, appendixBSelected: picked.length > 0, appendixC, appendixD, appendixE, seniorityOn: p.seniorityOn ?? '', preview, config: getConfig(), categories };
+}
+app.get('/api/proceedings/:id/appendix', (c) => c.json(proceedingAppendix(decorate('proceedings', getRecord('proceedings', Number(c.req.param('id')))), false)));
+/** The appendices as they would print if this draft were saved now, with the same snapshots; nothing is saved. */
+app.post('/api/proceedings/appendix-preview', async (c) => c.json(proceedingAppendix(boardSnapshot((await c.req.json()) as Rec), true)));
 app.get('/api/stats/dashboard', (c) => c.json(dashboardStats(c.req.query('month') || isoDate().slice(0, 7))));
 app.get('/api/notifications', (c) => c.json(notifications()));
 app.get('/api/reports/:key', (c) => c.json(buildReport(c.req.param('key'), c.req.query())));
@@ -974,7 +984,8 @@ app.post('/api/c/:col', async (c) => {
   let body = await c.req.json();
   if (col === 'policies') body = await withPolicyRules(body);
   const rec = tx(() => {
-    const r = insert(col, prepareCreate(col, body));
+    const prepared = prepareCreate(col, body);
+    const r = insert(col, col === 'proceedings' ? boardSnapshot(prepared) : prepared);
     afterWrite(col, r, null);
     return r;
   });
@@ -988,11 +999,42 @@ app.put('/api/c/:col/:id', async (c) => {
   if (col === 'policies' && 'document' in body) body = await withPolicyRules(body, getRecord(col, id));
   const rec = tx(() => {
     const prev = getRecord(col, id);
-    const r = update(col, id, prepareUpdate(col, prev, body))!;
+    const next = prepareUpdate(col, prev, body);
+    const r = update(col, id, col === 'proceedings' ? boardSnapshot(next, prev) : next)!;
     afterWrite(col, r, prev);
     return r;
   });
   return c.json(decorate(col, rec));
+});
+
+/** Send an application back one stage, from any stage, for re-checking. The reason and each move are kept in its stage history. */
+app.post('/api/c/applications/:id/send-back', async (c) => {
+  const user = c.get('user');
+  const app = getRecord('applications', Number(c.req.param('id')));
+  const b = await c.req.json<{ reason?: string }>().catch(() => ({}) as { reason?: string });
+  const reason = String(b.reason ?? '').trim();
+  if (!reason) fail(400, 'Give the reason for sending the application back.');
+  const step = SEND_BACK_TO[app.status];
+  if (!step) fail(400, `An application that is ${app.status} has no earlier stage to go back to.`);
+  const at = new Date().toISOString();
+  const rec = tx(() => {
+    if (app.status === 'Allotted') {
+      const allot = all('allotments').find((x) => x.applicationNo === app.applicationNo && x.status === 'Allotted');
+      if (allot) {
+        if (allot.occupationStatus === 'Occupied') fail(400, `${allot.orderNo}: the accommodation has been taken over. Record the vacation first, then send the application back.`);
+        const before = { ...allot };
+        const cancelled = update('allotments', allot.id, { status: 'Cancelled', cancelReason: `Sent back to ${step.page}: ${reason}`, returnedOn: isoDate() })!;
+        afterWrite('allotments', cancelled, before); // the quarter becomes vacant again
+      }
+    }
+    const history = Array.isArray(app.stageHistory) ? app.stageHistory : [];
+    return update('applications', app.id, {
+      status: step.to,
+      statusRemarks: `Sent back from ${app.status} to ${step.to}: ${reason}`,
+      stageHistory: [...history, { at, from: app.status, to: step.to, reason, by: user.username }],
+    })!;
+  });
+  return c.json(decorate('applications', rec));
 });
 
 app.delete('/api/c/:col/:id', (c) => {

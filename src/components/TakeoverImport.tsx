@@ -6,7 +6,7 @@ import { useToast } from '../lib/context';
 import { fmtDate, isoDate } from '../lib/format';
 import { exportExcel, readTable } from '../lib/excel';
 import { matchLines, type ImportLine } from '../lib/takeoverImport';
-import { Button, Label, Modal, cx } from './ui';
+import { Button, DateInput, Label, Modal, cx } from './ui';
 
 /** Current allotments (status Allotted) with take-over state, office and trade. */
 const loadAllotments = async () => (await api<Page>('/c/allotments', { query: { status: 'Allotted', pageSize: 'all' } })).rows;
@@ -152,14 +152,12 @@ export function TakeoverImportModal({ onClose, onDone }: { onClose: () => void; 
           </label>
           <div className="mt-3">
             <Label htmlFor="rep-date">Date of BSO report</Label>
-            <input
+            <DateInput
               id="rep-date"
-              type="date"
-              className="input"
               value={reportDate}
-              onChange={(e) => {
-                setReportDate(e.target.value);
-                if (table) reMatch(table, e.target.value);
+              onChange={(v) => {
+                setReportDate(v);
+                if (table) reMatch(table, v);
               }}
             />
             <p className="mt-1 text-xs text-slate-500">Used as the take-over date where a row says "Occupied" without a date.</p>

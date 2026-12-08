@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, type Row } from '../lib/api';
 import { useToast } from '../lib/context';
 import { fmtDate, isoDate } from '../lib/format';
-import { Button, Label, Modal } from './ui';
+import { DateInput, Button, Label, Modal } from './ui';
 
 /** Approves a mutual exchange: the quarter register swaps the two occupants and the allotments are re-issued. */
 export function MutualExchangeModal({ app, onClose, onDone }: { app: Row; onClose: () => void; onDone: () => void }) {
@@ -62,7 +62,7 @@ export function MutualExchangeModal({ app, onClose, onDone }: { app: Row; onClos
         </div>
         <div>
           <Label htmlFor="approvedOn">Date of Approval (optional)</Label>
-          <input id="approvedOn" type="date" className="input" value={approvedOn} onChange={(e) => setApprovedOn(e.target.value)} />
+          <DateInput id="approvedOn" value={approvedOn} onChange={(v) => setApprovedOn(v)} />
           <p className="mt-1 text-xs text-slate-500">Shown as {fmtDate(approvedOn) || 'today'} on the exchange orders.</p>
         </div>
       </div>
